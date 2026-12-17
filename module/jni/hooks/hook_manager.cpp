@@ -30,6 +30,7 @@ const char* surface_name(SurfaceId id) {
         case SurfaceId::OKHTTP_PINNER: return "okhttp_pinner";
         case SurfaceId::CERT_TRANSPARENCY: return "certificate_transparency";
         case SurfaceId::CHROMIUM: return "chromium";
+        case SurfaceId::PIN_REPORTING: return "pin_reporting";
         case SurfaceId::HOSTNAME_VERIFIER: return "hostname_verifier";
         case SurfaceId::BUNDLED_TLS: return "bundled_tls";
         case SurfaceId::CRONET: return "cronet";
@@ -102,6 +103,7 @@ uint8_t surface_bit(SurfaceId s) {
         case SurfaceId::OKHTTP_PINNER:
         case SurfaceId::CERT_TRANSPARENCY:
         case SurfaceId::CHROMIUM:
+        case SurfaceId::PIN_REPORTING:
         case SurfaceId::DART_PINNING:  // the plugin-side Java checks; pure Dart stays a marker
         case SurfaceId::HOSTNAME_VERIFIER: return SURFACE_JAVA_DEX;
         case SurfaceId::BUNDLED_TLS:
@@ -420,7 +422,7 @@ void install(const ipc::Decision& d) {
         if (seen[s]) continue;
         const auto id = static_cast<SurfaceId>(s);
         if (id == SurfaceId::OKHTTP_PINNER || id == SurfaceId::CERT_TRANSPARENCY || id == SurfaceId::CHROMIUM ||
-            id == SurfaceId::HOSTNAME_VERIFIER)
+            id == SurfaceId::PIN_REPORTING || id == SurfaceId::HOSTNAME_VERIFIER)
             continue;  // reported per DEX
         log::coverage(id, "present=no");
     }

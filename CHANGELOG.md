@@ -3,6 +3,15 @@
 All notable changes to pinning-haters are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the module's `module.prop`.
 
+## [Unreleased]
+
+### Added
+
+- `pin_reporting` surface: TrustKit-Android's pin-failure reporter (`BackgroundReporter.pinValidationFailed`)
+  returns at once. The platform wrap overrides TrustKit's rejection but keeps its `TrustManager`
+  running, so TrustKit used to POST the proxy's chain to its report URIs (Data Theorem's endpoint by
+  default) and broadcast it in-process on every intercepted connection. Verified on Android 11.
+
 ## [0.2.0] - 2026-11-12
 
 ### Added

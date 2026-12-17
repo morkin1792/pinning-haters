@@ -1268,3 +1268,20 @@ Port 80 was added to the per-package `redirect`, with the same rule shape as 443
 (IPv4 DNAT to the listener, IPv6 `tcp-reset`), so plain HTTP reaches the proxy once the device-wide
 proxy setting is no longer used. Still a fixed port list; see the `ponytail:` note in
 `companion.cpp` before adding a port key.
+
+### Pin-failure reports are silenced; the wrap's "keep every side effect" stops at off-device signals (2026-12-17)
+
+The conscrypt wrap keeps the app's `TrustManager` running so that "was my trust manager called?"
+passes. TrustKit's `PinningTrustManager` turns its rejection into a report: `BackgroundReporter`
+POSTs the served chain (the proxy's CA included) to every `report-uri`, plus Data Theorem's endpoint
+unless the app opts out, and broadcasts it in-process. Seen on the K20 against the demo app: one POST
+to `overmind.datatheorem.com/trustkit/report` per intercepted TrustKit connection. That is an
+off-device, on-by-default interception signal, worse than anything the wrap avoids, so
+`BackgroundReporter.pinValidationFailed` is a `return-void` DEX target under its own surface,
+`pin_reporting`. `checkServerTrusted` still runs; only the report and its broadcast go.
+
+The rule for the future: a `TrustManager` side effect stays when it is local and the app would have to
+go looking for it; it goes when it leaves the device or reaches someone who did not ask. Library-level
+reporters with name-stable entry points belong under `pin_reporting`; an app's own telemetry does not
+(one module, one job). Limitation: an R8 build that renames TrustKit's classes reports `present=no`, as
+it would for OkHttp.

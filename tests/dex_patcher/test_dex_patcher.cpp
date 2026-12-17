@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
 
     // 1. The production table against the fixture: every OkHttp overload patches; hostname
     //    targets patch (the gate is the hook manager's job, not the patcher's); Apache is absent.
-    int okhttp_ok = 0, hostname_ok = 0, apache_absent = 0;
+    int okhttp_ok = 0, hostname_ok = 0, apache_absent = 0, reporter_ok = 0;
     for (size_t i = 0; i < kJavaTargetCount; i++) {
         const JavaTarget& t = kJavaTargets[i];
         const bool present = class_present(v, t);
@@ -98,6 +98,10 @@ int main(int argc, char** argv) {
             const bool in_fixture = strcmp(t.class_descriptor, "Lorg/conscrypt/ConscryptEngine;") == 0;
             CHECK(present == in_fixture);
             CHECK(r == (in_fixture ? PatchResult::OK : PatchResult::CLASS_ABSENT));
+        } else if (t.surface == SurfaceId::PIN_REPORTING) {
+            CHECK(present);
+            CHECK(r == PatchResult::OK);
+            reporter_ok++;
         } else if (t.surface == SurfaceId::DART_PINNING) {
             CHECK(present);
             CHECK(r == PatchResult::OK);
@@ -114,6 +118,7 @@ int main(int argc, char** argv) {
     CHECK(okhttp_ok == 4);
     CHECK(hostname_ok == 2);
     CHECK(apache_absent == 4);
+    CHECK(reporter_ok == 1);
 
     // 1b. The interceptor pass-through: bytes are the 11-unit template with the DEX's own method ids
     //     and the register that holds `chain`, then nops.

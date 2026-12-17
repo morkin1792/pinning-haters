@@ -12,7 +12,9 @@
 // that belongs here. Anything invoked as a TrustManager during the handshake is already reached by
 // the conscrypt custom_verify wrap (targets_native.cpp) — bootclasspath classes are AOT-compiled
 // into the boot image before this module exists, and interface methods have no bytecode. Before
-// adding an entry, check which side of the handshake it runs on.
+// adding an entry, check which side of the handshake it runs on. The one exception is a library
+// that turns the TrustManager's rejection into an outbound signal (PIN_REPORTING below): the wrap
+// overrides the verdict but, by design, not that side effect.
 namespace ph {
 
 using enum ReplacementKind;
@@ -80,6 +82,18 @@ const JavaTarget kJavaTargets[] = {
     {"Lorg/chromium/net/AndroidNetworkLibrary;", "verifyServerCertificates",
      "([[BLjava/lang/String;Ljava/lang/String;)Lorg/chromium/net/AndroidCertVerifyResult;", CHROMIUM_TRUST_LEAF,
      Tier::MAX, SurfaceId::CHROMIUM, "chromium AndroidNetworkLibrary.verifyServerCertificates (3 args)"},
+
+    // Pin-failure reporting. The conscrypt wrap keeps the TrustManager running and only discards its
+    // verdict, so TrustKit's PinningTrustManager still records the "failure" and hands it to its
+    // reporter, which POSTs the served chain (the proxy's CA included) to every report-uri, by default
+    // also Data Theorem's endpoint, and broadcasts it in-process. That is an off-device, on-by-default
+    // interception signal, louder than anything the wrap avoids, so the reporter entry point returns
+    // at once: no report, no broadcast, no log line. checkServerTrusted itself still runs.
+    {"Lcom/datatheorem/android/trustkit/reporting/BackgroundReporter;", "pinValidationFailed",
+     "(Ljava/lang/String;Ljava/lang/Integer;Ljava/util/List;Ljava/util/List;"
+     "Lcom/datatheorem/android/trustkit/config/DomainPinningPolicy;"
+     "Lcom/datatheorem/android/trustkit/pinning/PinningValidationResult;)V",
+     RETURN_VOID, Tier::MAX, SurfaceId::PIN_REPORTING, "TrustKit-Android BackgroundReporter.pinValidationFailed (1.x)"},
 
     // Flutter "Dart-side" pinning packages mostly are not Dart-side at all: their check runs in the
     // plugin's Android code, which fetches the server's certificate digest over its own

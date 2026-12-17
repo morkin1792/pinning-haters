@@ -24,6 +24,7 @@ enum class SurfaceId : uint8_t {
     OKHTTP_PINNER,      // okhttp3.CertificatePinner (post-handshake, DEX patch)
     CERT_TRANSPARENCY,  // Certificate Transparency libraries (appmattus/babylon): interceptor, hostname verifier, trust manager
     CHROMIUM,           // WebView / Cronet / HTTP3: Chromium's Java certificate verifier in the provider's DEX
+    PIN_REPORTING,      // pin-failure reporters (TrustKit): side effects of a rejection the wrap overrides
     HOSTNAME_VERIFIER,  // opt-in group, not pinning
     BUNDLED_TLS,        // app-shipped BoringSSL/OpenSSL with exported symbols
     CRONET,             // cronet's bundled BoringSSL consumer

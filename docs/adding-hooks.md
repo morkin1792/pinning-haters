@@ -21,7 +21,9 @@ go, and the Java entry is dead weight. That covers platform trust, Network Secur
 TrustKit, Volley, gRPC-over-OkHttp and any custom `X509TrustManager`.
 
 Only pinning that runs **after** a successful handshake, by reading the negotiated chain, belongs in
-the Java table. OkHttp `CertificatePinner` is the canonical case. Other candidates: Certificate
+the Java table. One exception: a library that turns the `TrustManager`'s rejection into an outbound
+signal, such as a pin-failure report. The wrap discards the verdict but keeps every side effect, so the
+reporter needs its own entry (`SurfaceId::PIN_REPORTING`, TrustKit's `BackgroundReporter` is the model). OkHttp `CertificatePinner` is the canonical case. Other candidates: Certificate
 Transparency interceptors implemented as OkHttp interceptors, app-specific
 `getPeerCertificates()` digest comparisons, `WebViewClient.onReceivedSslError` overrides.
 
