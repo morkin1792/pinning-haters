@@ -1285,3 +1285,73 @@ go looking for it; it goes when it leaves the device or reaches someone who did 
 reporters with name-stable entry points belong under `pin_reporting`; an app's own telemetry does not
 (one module, one job). Limitation: an R8 build that renames TrustKit's classes reports `present=no`, as
 it would for OkHttp.
+
+### `real_chain`: change what pin checks read, not the checks (prototype, 2026-12-17)
+
+Pinning written in the app's own code (read `getPeerCertificates()`, hash the keys, compare with a
+list) has no library entry point, and an app-specific row is out of scope (one module, one job). The
+generic answer is to make every Java-visible chain the real server's: conscrypt reads the peer chain
+through one import, `SSL_get0_peer_certificates` in `libjavacrypto.so`, for both the verify
+callback (the app's `TrustManager`) and `SSLSession.getPeerCertificates()`. Rewriting that slot is
+the same primitive class as the `custom_verify` wrap. The handshake's own signature check runs
+inside `libssl.so` and never sees the substitution.
+
+Decisions the prototype made, and why:
+
+- **The companion fetches the chain**, not the app: the app's own connection is redirected to the
+  proxy (per-uid rule), the companion's is not, and an extra handshake from inside the target
+  process would be one more thing in it. Platform BoringSSL via `dlopen`, verification off.
+- **Replies are written into the app's memory with `process_vm_writev`.** A reply pipe was tried
+  first and SELinux denied it on the K20 (`untrusted_app` may write a zygote-created pipe, the log
+  channel proves it, but not read one). The pid comes from `SO_PEERCRED` on the Zygisk socket and
+  `/proc/<pid>/status` must still show the app's uid before every write: the request is app-controlled,
+  so it may only choose an address inside its own process.
+- **Opt-in per package.** It adds an outbound handshake per host and a pipe descriptor. If a
+  later device run shows it is clean on more API levels, making it default for targeted packages
+  is a separate owner decision.
+
+Verified on the K20 (API 30): the test app's `post_handshake_digest` (session chain vs real-server
+pins) FAILs with `real_chain: false` (leaf issuer is the proxy CA) and PASSes with `true`.
+Open: OCSP/SCT substitution through the same slots, the port of engine sockets (assumed 443), the
+WebUI toggle, other API levels.
+
+### `real_chain` reaches static BoringSSL through `session_cache_objects` (2026-12-17)
+
+Pinning written in Dart (Dio's `validateCertificate`, any comparison of `response.certificate`) was
+the standing `dart_pinning` gap: the check is AOT code in `libapp.so`. With `real_chain` the answer
+is again to change what it reads. In BoringSSL the application-visible certificates
+(`SSL_get_peer_certificate`, the chain the verifier walks) are the *parsed* copy in the session,
+produced by `SSL_X509_METHOD::session_cache_objects`, member 6 of the table whose member 9 the
+`boringssl_table` backend already locates and swaps. The replacement swaps `SSL_SESSION::certs`
+for a hand-built `STACK_OF(CRYPTO_BUFFER)` over the real DER for the duration of the original call
+and restores it. Rules that came out of it:
+
+- **No function of the library is called by address and none of its objects is modified**, apart
+  from that one pointer, restored before returning. The stack and buffers are ours; the buffers
+  carry `CRYPTO_REFCOUNT_MAX`, which BoringSSL neither increments nor decrements, so nothing of
+  ours ever reaches its allocator.
+- **Layout is discovered, then checked, never assumed.** `certs` is the word before the one that
+  holds the method table's address (`x509_method` follows `certs` in every build examined: five
+  reference libraries plus the demo's engine, offsets 0x88 and 0x90). Reads go through
+  `process_vm_readv` on our own pid, and the leaf must be a well-formed DER SEQUENCE. Anything
+  else: call the original and leave the chain as served.
+- **The host comes from the proxy's leaf** (first subjectAltName DNS name), because a client-side
+  session carries no host name. A proxy that mints one certificate for many names would give the
+  first; a wildcard has its `*.` removed. The port is assumed to be 443.
+- The handshake runs on the Dart isolate's thread, so the first connection to a host waits there
+  for the companion's fetch (cached for an hour afterwards).
+
+Verified on the K20 with `tests/flutter-app` (Flutter 3.50.3) through Burp: `dart_post_handshake`
+FAILs with `real_chain: false` and PASSes with `true`; `dart_bad_cert_callback` then sees the pinned
+leaf itself and the verify member no longer has anything to override. Also verified there: OkHttp's
+`CertificatePinner` with real pins passes with `surfaces.java_dex: false` (`okhttp_real_pins`), so a
+minified OkHttp whose class names are gone is covered by the real chain alone.
+
+Not covered, and why it is not a quick row: WebView/Cronet (Chromium has its own session and Java
+verifier), app-bundled OpenSSL/BoringSSL getters (needs the provider's `d2i_X509` and a fixture
+that links a shared libssl), static OpenSSL (the handshake parses the chain inline; no table member
+to wrap).
+
+A trap for the test app: OkHttp runs the platform `TrustManager` a second time after the handshake
+(its chain cleaner). The app's deliberately wrong NSC pin-set makes that call fail on `testHost`,
+which no hook can override, so `okhttp_real_pins` talks to `testHostPlain` instead.

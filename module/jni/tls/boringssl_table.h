@@ -37,6 +37,16 @@ PatternResult install(const got::Library& lib);
 // Dart's badCertificateCallback and WebRTC's verify callback still fire with their side effects.
 bool session_verify_cert_chain(void* session, void* hs, uint8_t* out_alert);
 
+// real_chain: when set before install(), the table's session_cache_objects member (three slots
+// before the verify member) is swapped for `fn` as well. See tls/static_chain.cpp.
+void set_session_cache_hook(bool (*fn)(void* session));
+struct Entry {
+    void* original_cache;  // the library's own session_cache_objects, or nullptr if not swapped
+    const void* table;     // &ssl_crypto_x509_method: what SSL_SESSION::x509_method holds
+};
+// The hooked library that contains `caller` (a return address).
+bool lookup(uintptr_t caller, Entry* out);
+
 // Exposed for the host-side unit test: does code[0..n) contain an ADRP+ADD pair computing `target`
 // (the string address), with the code mapped at `code_addr`? *ref_out = address of the ADD.
 bool find_adrp_add_ref(const uint32_t* code, size_t n, uintptr_t code_addr, uintptr_t target, uintptr_t* ref_out);

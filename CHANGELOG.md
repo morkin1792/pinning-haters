@@ -11,6 +11,14 @@ All notable changes to pinning-haters are recorded here. The format follows
   returns at once. The platform wrap overrides TrustKit's rejection but keeps its `TrustManager`
   running, so TrustKit used to POST the proxy's chain to its report URIs (Data Theorem's endpoint by
   default) and broadcast it in-process on every intercepted connection. Verified on Android 11.
+- `packages.<pkg>.real_chain` (prototype, off unless set): the app's conscrypt reports the real
+  server's certificate chain, fetched by the root companion over a direct connection, instead of
+  the proxy's. Pinning the app does by hand after the handshake (`getPeerCertificates()` digest
+  checks) then passes with no app-specific hook. New surface `peer_chain`. Also for statically
+  linked BoringSSL (Flutter's dart:io), through the method table's `session_cache_objects` member:
+  pinning written in Dart now passes. The test app's `post_handshake_digest` compares against real
+  pins (`testPins`) and gains `okhttp_real_pins`; `tests/flutter-app` is a new Flutter fixture with
+  the two Dart pinning recipes. Verified on Android 11 (APatch + Zygisk Next) only.
 
 ## [0.2.0] - 2026-11-12
 

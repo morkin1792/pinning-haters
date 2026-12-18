@@ -43,7 +43,7 @@ public final class MainActivity extends Activity {
             new Thread(() -> {
                 StringBuilder sb = new StringBuilder();
                 for (String line : new String[] {Checks.customTrustManager(), Checks.nscPins(), Checks.okhttpPinner(),
-                                                 Checks.untrustedChain(), Checks.postHandshakeDigest(),
+                                                 Checks.okhttpRealPins(), Checks.untrustedChain(), Checks.postHandshakeDigest(),
                                                  StaticOpenSslCheck.run()}) {
                     Log.i(TAG, line);
                     sb.append(line).append("\n\n");

@@ -24,6 +24,7 @@ struct PackageRule {
     bool has_tier = false;
     Tier tier = Tier::MAX;
     std::string redirect;  // "a.b.c.d:port", validated and normalised; empty → the app's traffic is left alone
+    bool real_chain = false;  // conscrypt sees the server's real chain, fetched by the companion
 };
 
 struct Config {

@@ -31,6 +31,7 @@ const char* surface_name(SurfaceId id) {
         case SurfaceId::CERT_TRANSPARENCY: return "certificate_transparency";
         case SurfaceId::CHROMIUM: return "chromium";
         case SurfaceId::PIN_REPORTING: return "pin_reporting";
+        case SurfaceId::PEER_CHAIN: return "peer_chain";
         case SurfaceId::HOSTNAME_VERIFIER: return "hostname_verifier";
         case SurfaceId::BUNDLED_TLS: return "bundled_tls";
         case SurfaceId::CRONET: return "cronet";
@@ -98,7 +99,8 @@ const char* style_name(HookStyle s) {
 // Which config "surfaces" toggle owns a SurfaceId. 0 = not user-toggleable.
 uint8_t surface_bit(SurfaceId s) {
     switch (s) {
-        case SurfaceId::PLATFORM_TLS: return SURFACE_PLATFORM_TLS;
+        case SurfaceId::PLATFORM_TLS:
+        case SurfaceId::PEER_CHAIN: return SURFACE_PLATFORM_TLS;
         case SurfaceId::JAVA_DEX:
         case SurfaceId::OKHTTP_PINNER:
         case SurfaceId::CERT_TRANSPARENCY:
@@ -122,6 +124,7 @@ const char* native_target_blocked(const NativeTarget& t) {
     if (t.min_tier > g_decision.tier) return "tier";
     if (const uint8_t bit = surface_bit(t.surface); bit && !(g_decision.surfaces & bit)) return "surface_disabled";
     if (t.surface == SurfaceId::AOT && !(g_decision.flags & FLAG_STAT_FALLBACK)) return "aot.stat_hook_fallback=false";
+    if (t.surface == SurfaceId::PEER_CHAIN && !(g_decision.flags & FLAG_REAL_CHAIN)) return "real_chain=false";
     return nullptr;
 }
 

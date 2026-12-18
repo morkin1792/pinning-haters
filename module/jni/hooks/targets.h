@@ -25,6 +25,7 @@ enum class SurfaceId : uint8_t {
     CERT_TRANSPARENCY,  // Certificate Transparency libraries (appmattus/babylon): interceptor, hostname verifier, trust manager
     CHROMIUM,           // WebView / Cronet / HTTP3: Chromium's Java certificate verifier in the provider's DEX
     PIN_REPORTING,      // pin-failure reporters (TrustKit): side effects of a rejection the wrap overrides
+    PEER_CHAIN,         // real_chain: conscrypt's SSL_get0_peer_certificates returns the server's real chain
     HOSTNAME_VERIFIER,  // opt-in group, not pinning
     BUNDLED_TLS,        // app-shipped BoringSSL/OpenSSL with exported symbols
     CRONET,             // cronet's bundled BoringSSL consumer

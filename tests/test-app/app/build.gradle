@@ -10,6 +10,8 @@ android {
         versionCode = 1
         versionName = "0.1"
         buildConfigField("String", "TEST_HOST", "\"" + project.property("testHost") + "\"")
+        buildConfigField("String", "TEST_PINS", "\"" + project.property("testPins") + "\"")
+        buildConfigField("String", "TEST_HOST_PLAIN", "\"" + project.property("testHostPlain") + "\"")
         resValue("string", "test_host", project.property("testHost"))
     }
     buildFeatures { buildConfig = true }

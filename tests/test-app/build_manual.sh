@@ -8,12 +8,14 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 : "${BUILD_TOOLS:?set BUILD_TOOLS}" "${ANDROID_JAR:?set ANDROID_JAR}" "${JARS_DIR:?set JARS_DIR}"
 host=$(sed -n 's/^testHost=//p' "$here/gradle.properties")
+pins=$(sed -n 's/^testPins=//p' "$here/gradle.properties")
+plain=$(sed -n 's/^testHostPlain=//p' "$here/gradle.properties")
 out="$here/build-manual"; rm -rf "$out"; mkdir -p "$out/gen/dev/pinninghaters/testapp" "$out/classes" "$out/res"
 src="$here/app/src/main"
 
 cat > "$out/gen/dev/pinninghaters/testapp/BuildConfig.java" <<JAVA
 package dev.pinninghaters.testapp;
-public final class BuildConfig { public static final String TEST_HOST = "$host"; }
+public final class BuildConfig { public static final String TEST_HOST = "$host"; public static final String TEST_PINS = "$pins"; public static final String TEST_HOST_PLAIN = "$plain"; }
 JAVA
 
 "$BUILD_TOOLS/aapt2" compile --dir "$src/res" -o "$out/res.zip"

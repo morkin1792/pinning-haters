@@ -12,4 +12,6 @@ namespace ph {
 // Root-side request handler (REGISTER_ZYGISK_COMPANION). Runs in the Zygisk daemon, one call per
 // connecting process, possibly on several threads at once.
 void companion_main(int client);
+// One line in /data/adb/pinning_haters/log/companion.log.
+void note(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 }  // namespace ph

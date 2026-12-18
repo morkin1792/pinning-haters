@@ -145,6 +145,7 @@ The complete schema is `examples/config.example.json`:
 | `stealth` | `"max"` \| `"balanced"` \| `"compat"` | `"max"` | Global tier ceiling. Every target carries a `min_tier`; only targets at or below the ceiling are installed. See [stealth-tiers.md](stealth-tiers.md). |
 | `packages` | object | `{}` | Package name → per-package options. An empty value `{}` means "target with the global settings". Empty object: the module is inert. |
 | `packages.<pkg>.stealth` | tier string | inherits `stealth` | Replaces the global ceiling **for that package only**, in either direction. |
+| `packages.<pkg>.real_chain` | bool | `false` | **Prototype.** The app's Java TLS stack (conscrypt) reports the server's *real* certificate chain instead of the proxy's: its `TrustManager`s, Network Security Config pins and any code that reads `SSLSession.getPeerCertificates()` see genuine certificates, while the connection still ends at the proxy. The root companion fetches each chain with its own direct handshake to the same host name (port 443 for engine sockets), once per host per hour. Covers pinning written by hand in the app, which no library hook reaches. See [Showing the app the real chain](#showing-the-app-the-real-chain-real_chain). |
 | `packages.<pkg>.redirect` | `"<ipv4>:<port>"` | unset | Send that package's TCP 80 and 443 to a proxy listener with a firewall rule on its uid, for apps that ignore the system proxy. Off unless set. See [Apps that ignore the system proxy](#apps-that-ignore-the-system-proxy). |
 | `relax_hostname_verification` | bool | `false` | Also neutralise hostname verifiers (`okhttp3.internal.tls.OkHostnameVerifier`, an app-bundled Apache `AbstractVerifier`). Not `HttpsURLConnection`'s default verifier, which is bootclasspath. Hostname verification is not pinning; a proxy presenting a certificate for the right host does not need this. |
 | `surfaces.platform_tls` | bool | `true` | The conscrypt `custom_verify` wrap. |
@@ -246,6 +247,51 @@ What to know before turning it on:
   the same error Android's own firewall produces.
 - The per-launch log shows the outcome on its first line: `redirect=<ip:port>`, `redirect=off` or
   `redirect=failed` (details in `companion.log`).
+
+## Showing the app the real chain (`real_chain`)
+
+Prototype, verified on Android 11 only. Some apps pin in their own code after the handshake: they
+read `getPeerCertificates()` and compare key hashes with a list. No library entry point exists for
+that, so instead of patching the check, `real_chain` changes what it reads.
+
+- conscrypt's `libjavacrypto.so` gets the peer chain from one import, `SSL_get0_peer_certificates`.
+  Its slot is rewritten (surface `peer_chain`, `max`); the replacement returns the real server's
+  chain for the connection's host name (SNI). BoringSSL still checks the proxy's signature inside
+  `libssl.so`, which never goes through that slot.
+- The root companion fetches the chain: a direct TLS handshake from outside the app's uid (so the
+  `redirect` rule does not catch it) to the same host name, using the platform BoringSSL. Cached for
+  an hour in the companion, once per host for the life of the app process.
+- The request goes down a pipe like log records. The answer is written into the app's own memory
+  with `process_vm_writev`, because SELinux denies the app domain reading a zygote-created pipe
+  (`avc: denied { read } ... tcontext=u:r:zygote:s0 tclass=fifo_file`). The target pid comes from
+  the Zygisk socket's peer credentials, never from the request, and nothing is written once that pid
+  no longer runs as the app's uid.
+
+**Statically linked BoringSSL** (dart:io inside `libflutter.so`, and any app-private library the
+`static_boringssl` swap reaches) gets the same result by another route, because nothing there is
+exported. BoringSSL parses the peer chain into the session in one function,
+`SSL_X509_METHOD::session_cache_objects`, a member of the RELRO table whose verify member the
+module already swaps. Its replacement points the session's raw chain at the real server's for the
+length of that one call, so BoringSSL itself parses the real certificates, then puts the proxy's
+back. Dart's `X509Certificate` (`response.certificate`, `badCertificateCallback`) and the chain
+verifier then see the real chain. The session has no host name on the client side, so the host is
+read from the proxy's own leaf (the first DNS name in its subjectAltName), and the port is taken
+to be 443. The session's layout is not trusted blindly: `certs` is found as the word before the
+one holding the table's address, every pointer is read with a call that fails instead of
+faulting, and the leaf must be well-formed DER, or the chain is left as served.
+
+What each stack gets:
+
+| Stack | With `real_chain` |
+|---|---|
+| Java/Kotlin on the platform provider: `HttpsURLConnection`, OkHttp (so Retrofit and React Native), Volley, TrustKit, a hand-written check on `getPeerCertificates()`, the platform `TrustManager` called after the handshake (`X509TrustManagerExtensions`, OkHttp's chain cleaner) | real chain |
+| Flutter (dart:io), other static BoringSSL using the x509 method table | real chain |
+| WebView, Cronet | not yet: Chromium reads the chain in its own code; the `chromium` patch still makes them connect |
+| App-bundled OpenSSL/BoringSSL (exported or static), Conscrypt bundled by the app, Go, Rust, Unity, Mono | not yet; the existing overrides still apply where they exist |
+
+Other limits: engine sockets carry no fd, so their port is assumed to be 443. If the companion cannot reach the
+server, the log says `the companion found no chain` and the proxy's chain stays visible, so the
+existing overrides still apply. The server sees one extra handshake from the device per host.
 
 ## Building
 

@@ -95,6 +95,10 @@ bool parse(const std::string& text, Config* out) {
                     if (!p->is_string() || !parse_redirect(p->get<std::string>(), &r.redirect))
                         out->error += "'packages." + name + ".redirect' must be \"<ipv4>:<port>\"; ";
                 }
+                if (const json* c = field(rule, "real_chain")) {
+                    if (!c->is_boolean()) out->error += "'packages." + name + ".real_chain' must be true|false; ";
+                    else r.real_chain = c->get<bool>();
+                }
                 out->packages[name] = r;
             }
         }
@@ -147,6 +151,7 @@ void decide(const Config& cfg, const char* package, ipc::Decision* d) {
     if (it == cfg.packages.end()) return;
     d->target = 1;
     if (it->second.has_tier) d->tier = it->second.tier;  // per-package override of the global ceiling
+    if (it->second.real_chain) d->flags |= FLAG_REAL_CHAIN;
 }
 
 }  // namespace ph::config

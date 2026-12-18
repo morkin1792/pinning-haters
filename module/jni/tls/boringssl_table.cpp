@@ -124,7 +124,11 @@ struct Hooked {
     uintptr_t end;
     void** slot;
     void* original;
+    void* original_cache;  // session_cache_objects, when real_chain swapped it
 };
+// SSL_X509_METHOD: session_cache_objects is member 6, session_verify_cert_chain member 9.
+constexpr int VERIFY_MEMBER = 9, CACHE_MEMBER = 6;
+bool (*g_cache_hook)(void*) = nullptr;
 constexpr size_t MAX_HOOKED = 8;
 Hooked g_hooked[MAX_HOOKED];
 size_t g_hooked_count = 0;  // only ever grows; entries are complete before it does
@@ -253,9 +257,32 @@ PatternResult install(const got::Library& lib) {
     // changes must already find its original.
     void* const current = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
     if (current == ours) return PatternResult::APPLIED;
-    g_hooked[g_hooked_count] = {start, end, slot, current};
+    // real_chain: the member three slots up parses the peer chain into the session. Only taken when
+    // it is a code pointer of this library, like every other member of the table.
+    void** const cache_slot = slot - (VERIFY_MEMBER - CACHE_MEMBER);
+    void* cache_current = g_cache_hook ? __atomic_load_n(cache_slot, __ATOMIC_ACQUIRE) : nullptr;
+    const auto cache_addr = reinterpret_cast<uintptr_t>(cache_current);
+    if (cache_current && (cache_addr < start || cache_addr >= end)) cache_current = nullptr;
+    g_hooked[g_hooked_count] = {start, end, slot, current, cache_current};
     __atomic_store_n(&g_hooked_count, g_hooked_count + 1, __ATOMIC_RELEASE);
+    if (cache_current) {
+        const bool swapped = got::hook_slot(lib, cache_slot, reinterpret_cast<void*>(g_cache_hook)) != nullptr;
+        log::coverage(SurfaceId::PEER_CHAIN, "present=yes reachable=%s style=pattern target=ssl_crypto_x509_session_cache_objects lib=%s",
+                      swapped ? "yes applied=1" : "no reason=slot_write_failed", got::basename_of(lib.path));
+    }
     return got::hook_slot(lib, slot, ours) ? PatternResult::APPLIED : PatternResult::FAILED;
+}
+
+void set_session_cache_hook(bool (*fn)(void*)) { g_cache_hook = fn; }
+
+bool lookup(uintptr_t caller, Entry* out) {
+    const size_t count = __atomic_load_n(&g_hooked_count, __ATOMIC_ACQUIRE);
+    for (size_t i = count; i-- > 0;) {
+        if (caller < g_hooked[i].start || caller >= g_hooked[i].end) continue;
+        *out = {g_hooked[i].original_cache, g_hooked[i].slot - VERIFY_MEMBER};
+        return true;
+    }
+    return false;
 }
 
 bool session_verify_cert_chain(void* session, void* hs, uint8_t* out_alert) {

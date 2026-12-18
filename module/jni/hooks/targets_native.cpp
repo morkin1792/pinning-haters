@@ -63,6 +63,11 @@ const NativeTarget kNativeTargets[] = {
     {"libssl.so", "SSL_CTX_set_custom_verify", "libjavacrypto.so", FN(tls::conscrypt_ctx_set_custom_verify),
      &tls::orig_conscrypt_ctx_set_custom_verify, GOT_IN_CONSUMER, Tier::MAX, SurfaceId::PLATFORM_TLS,
      "conscrypt SSL_CTX-level verify callback (wrapped)"},
+    // real_chain (opt-in per package): the peer chain conscrypt reads, for its TrustManager callback
+    // and for SSLSession.getPeerCertificates(), is the real server's. See tls/peer_chain.cpp.
+    {"libssl.so", "SSL_get0_peer_certificates", "libjavacrypto.so", FN(tls::conscrypt_get0_peer_certificates),
+     &tls::orig_conscrypt_get0_peer_certificates, GOT_IN_CONSUMER, Tier::MAX, SurfaceId::PEER_CHAIN,
+     "conscrypt peer chain → the real server's chain (companion-fetched)"},
 
     // ---- B2: app-bundled BoringSSL/OpenSSL with exported symbols. Slot in the CALLING library
     //      (libcurl, grpc, qt, the app's own code), provider text untouched. nullptr consumer =
@@ -111,7 +116,7 @@ const size_t kNativeTargetCount = sizeof(kNativeTargets) / sizeof(kNativeTargets
 // Presence-only. A trailing '*' matches a prefix (versioned library names).
 const RuntimeMarker kRuntimeMarkers[] = {
     {"libapp.so", SurfaceId::DART_PINNING, Tier::COMPAT,
-     "Dart AOT snapshot; a pure-Dart peerCertificate comparison would live here and is out of reach. Plugin-based checks (http_certificate_pinning, ssl_pinning_plugin) are Java and are patched when present"},
+     "Dart AOT snapshot; a pure-Dart peerCertificate comparison would live here and no hook reaches it: set real_chain for the package. Plugin-based checks (http_certificate_pinning, ssl_pinning_plugin) are Java and are patched when present"},
     {"libil2cpp.so", SurfaceId::UNITY_IL2CPP, Tier::COMPAT, "C# CertificateHandler / manual chain walks compiled by IL2CPP"},
     {"libmonosgen-2.0.so", SurfaceId::XAMARIN_MONO, Tier::COMPAT, "ServerCertificateValidationCallback lives in Mono assemblies"},
     {"libcronet.*", SurfaceId::CRONET, Tier::BALANCED, "Cronet statically links BoringSSL; pin APIs are compat/Phase 2"},

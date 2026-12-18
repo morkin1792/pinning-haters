@@ -23,7 +23,7 @@ import okhttp3.Response;
  *   custom_trustmanager   PASS  (conscrypt wrap; the TrustManager must still have been invoked)
  *   nsc_pins              PASS  (conscrypt wrap)
  *   okhttp_pinner         PASS  (DEX patch of CertificatePinner.check*)
- *   post_handshake_digest FAIL  (app-specific post-handshake comparison: needs a per-app target)
+ *   post_handshake_digest FAIL  (app code compares the chain it reads: PASS only with real_chain)
  */
 final class Checks {
     private Checks() {}
@@ -90,6 +90,27 @@ final class Checks {
         }
     }
 
+    /**
+     * OkHttp's pinner with the server's real pins (TEST_PINS), which is what an app ships. The DEX
+     * patch makes it pass like any other pin; with `surfaces.java_dex` off it passes only when OkHttp
+     * is shown the real chain (`real_chain`). React Native's networking is this code path.
+     * It talks to TEST_HOST_PLAIN, a host outside this app's deliberately wrong NSC pin-set: OkHttp
+     * runs the platform TrustManager a second time after the handshake (its chain cleaner), where
+     * no hook can override a rejection, so on TEST_HOST only the DEX patch could ever pass.
+     */
+    static String okhttpRealPins() {
+        try {
+            CertificatePinner.Builder pins = new CertificatePinner.Builder();
+            for (String pin : BuildConfig.TEST_PINS.split(",")) pins.add(BuildConfig.TEST_HOST_PLAIN, "sha256/" + pin.trim());
+            OkHttpClient client = new OkHttpClient.Builder().certificatePinner(pins.build()).build();
+            try (Response r = client.newCall(new Request.Builder().url("https://" + BuildConfig.TEST_HOST_PLAIN + "/").build()).execute()) {
+                return "okhttp_real_pins PASS: HTTP " + r.code() + " with the server's real pins";
+            }
+        } catch (Exception e) {
+            return "okhttp_real_pins FAIL: " + e;
+        }
+    }
+
     /** The interception scenario without a proxy: a chain platform trust rejects. */
     static String untrustedChain() {
         try {
@@ -102,18 +123,26 @@ final class Checks {
         }
     }
 
+    /**
+     * App code that pins by hand after the handshake: read the chain the session reports and compare
+     * each public key's SHA-256 with TEST_PINS (the real server's keys). No library, nothing to patch;
+     * it passes only when the module shows the app the server's real chain (`real_chain`).
+     */
     static String postHandshakeDigest() {
         try {
             HttpsURLConnection c = (HttpsURLConnection) new URL(URL).openConnection();
             c.connect();
             Certificate[] chain = c.getServerCertificates();
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(chain[0].getEncoded());
             c.disconnect();
-            boolean allZero = true;
-            for (byte b : digest) allZero &= b == 0;
-            // An all-zero digest can never match a real certificate: this check fails by design at
-            // tier max, which is the point — app-specific post-handshake code needs a per-app target.
-            return allZero ? "post_handshake_digest PASS (unexpected)" : "post_handshake_digest FAIL (expected at max): leaf digest does not match the app's pin";
+            for (Certificate cert : chain) {
+                String pin = android.util.Base64.encodeToString(
+                        MessageDigest.getInstance("SHA-256").digest(cert.getPublicKey().getEncoded()), android.util.Base64.NO_WRAP);
+                for (String want : BuildConfig.TEST_PINS.split(","))
+                    if (pin.equals(want.trim()))
+                        return "post_handshake_digest PASS: " + ((X509Certificate) cert).getSubjectX500Principal().getName() + " matches a pin";
+            }
+            return "post_handshake_digest FAIL: no key in the chain matches a pin (leaf issuer "
+                    + ((X509Certificate) chain[0]).getIssuerX500Principal().getName() + ")";
         } catch (Exception e) {
             return "post_handshake_digest FAIL: " + e;
         }

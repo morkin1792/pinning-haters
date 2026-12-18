@@ -44,6 +44,7 @@ enum FlagBits : uint8_t {
     FLAG_STAT_FALLBACK = 1 << 3,
     FLAG_SYSTEM_APP = 1 << 4,
     FLAG_SELF_REMAP = 1 << 5,  // hide.self_remap: re-map this module's own pages anonymously after hooking  // no /data/app install dir: oat lives on a read-only partition, nothing to evict
+    FLAG_REAL_CHAIN = 1 << 6,  // packages.<pkg>.real_chain: show conscrypt the server's real certificate chain
 };
 
 namespace ipc {
@@ -84,6 +85,26 @@ struct LogHeader {
     uint8_t pad;
 };
 constexpr size_t LOG_MAX = 1024;
+
+// real_chain channel. Requests travel like log records: down a pipe the app process created before
+// specialization (the app domain may write to it, but SELinux denies it reading a zygote pipe, so
+// there is no pipe back). The app writes a ChainRequest plus `host_len` bytes of host name. The
+// companion answers by writing into the app's own reply buffer at `reply_addr` with
+// process_vm_writev: `length` and the body first, then `id`, which the app polls for. The body is
+// repeated [uint32 der_len][der], leaf first; length 0 = no chain. The pid is the one the companion
+// saw on the Zygisk socket, never a value from the request.
+struct ChainRequest {
+    uint32_t id;
+    uint16_t host_len;
+    uint16_t port;
+    uint64_t reply_addr;
+};
+struct ChainReply {
+    uint32_t id;  // written last
+    uint32_t length;
+};
+constexpr size_t CHAIN_HOST_MAX = 253;
+constexpr size_t CHAIN_MAX = 60 * 1024;  // fits one pipe buffer, so the companion never blocks mid-reply
 
 }  // namespace ipc
 

@@ -15,9 +15,12 @@ boundaries; the rest are tier or phase boundaries with a planned path.
 
 ## Out of reach in v0.2.0 (tier or phase boundary)
 
-- **Dart-side pinning packages** (`http_certificate_pinning`, `ssl_pinning_plugin`, Dio
-  interceptors) do their digest comparison in AOT-compiled Dart inside `libapp.so` and abort before
-  the handshake completes; no TLS hook ever fires. `compat`, Phase 2. Reported as `dart_pinning`.
+- **Pinning written in Dart** (Dio's `validateCertificate`, a comparison of
+  `HttpClientResponse.certificate` or `SecureSocket.peerCertificate`) is AOT-compiled into
+  `libapp.so` and no hook reaches the code. It passes with `real_chain: true` for the package,
+  which makes the certificate Dart reads the real server's (see
+  [reference.md](reference.md#showing-the-app-the-real-chain-real_chain)). Without it the
+  `dart_pinning` marker still reports the library.
 - **Unity IL2CPP custom pinning** (`CertificateHandler`, manual chain walks) is stripped native code
   in `libil2cpp.so`. `compat`, Phase 2. Reported as `unity_il2cpp`. Platform-trust pinning in a
   Unity app that uses platform HTTP is still reached by `platform_tls`.
@@ -42,8 +45,8 @@ boundaries; the rest are tier or phase boundaries with a planned path.
 - **Flutter pinning packages.** `http_certificate_pinning` and `ssl_pinning_plugin` are patched
   (`dart_pinning`), because their comparison runs in the plugin's Android code. A Dart
   `badCertificateCallback` or a custom `SecurityContext` is already covered by the BoringSSL swap.
-  What is not reached: an app that reads `SecureSocket.peerCertificate` in Dart and compares digests
-  itself; that code is AOT-compiled into `libapp.so` (`compat`, Phase 2.4). R8 may rename plugin
+  An app that reads `SecureSocket.peerCertificate` in Dart and compares digests itself needs
+  `real_chain` (above). R8 may rename plugin
   classes in a minified app, in which case the target reports `present=no`.
 - **Statically linked BoringSSL** in an app-private library is reached at `max` through the same
   method-table swap as Flutter (`static_boringssl`), *if* its chain check runs through the classic

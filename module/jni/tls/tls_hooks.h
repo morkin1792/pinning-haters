@@ -25,6 +25,18 @@ extern void* orig_conscrypt_ssl_set_custom_verify;
 extern void* orig_conscrypt_ctx_set_custom_verify;
 void conscrypt_ssl_set_custom_verify(void* ssl, int mode, custom_verify_cb cb);
 void conscrypt_ctx_set_custom_verify(void* ctx, int mode, custom_verify_cb cb);
+// real_chain (tls/peer_chain.cpp): conscrypt's view of the peer becomes the server's real chain.
+extern void* orig_conscrypt_get0_peer_certificates;
+const void* conscrypt_get0_peer_certificates(const void* ssl);
+// The request pipe kept from preAppSpecialize, or -1 when real_chain is off for this package.
+void real_chain_init(int request_fd);
+// The chain the real server presents for `host`, as DER, leaf first; nullptr when the companion has
+// none. The first call per host waits for the companion's fetch; the result lives for the process.
+struct RealChain;
+const RealChain* real_chain_for(const char* host, uint16_t port);
+// real_chain for statically linked BoringSSL: replaces SSL_X509_METHOD::session_cache_objects
+// (tls/static_chain.cpp). Installed by the boringssl_table backend next to its verify slot.
+bool static_session_cache_objects(void* session);
 
 // --- App-bundled BoringSSL / OpenSSL with exported symbols. ---
 extern void* orig_ssl_ctx_set_verify;

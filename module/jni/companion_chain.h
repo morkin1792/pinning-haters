@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// pinning-haters — Zygisk-based TLS certificate pinning bypass for Android.
+// Copyright (C) 2026 morkin1792 and contributors.
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU General Public License as published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version. This program is distributed WITHOUT ANY WARRANTY;
+// see <https://www.gnu.org/licenses/> for details.
+#pragma once
+
+// Companion side of real_chain: fetch the certificate chain a server really presents.
+namespace ph::chain {
+// Takes ownership of the request pipe and answers ChainRequests on a detached thread until the app
+// process closes its end. Replies are written into `pid`'s memory, only while it runs as `uid`.
+void serve(int request_fd, int pid, unsigned uid);
+}  // namespace ph::chain

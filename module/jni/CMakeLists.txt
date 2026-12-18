@@ -27,6 +27,10 @@ add_library(pinning_haters SHARED
     dex/dex_patcher.cpp
     dex/dex_intercept.cpp
     tls/conscrypt_wrap.cpp
+    tls/peer_chain.cpp
+    tls/chain_swap.cpp
+    tls/static_chain.cpp
+    companion_chain.cpp
     tls/bundled_tls.cpp
     tls/boringssl_table.cpp
     tls/openssl_table.cpp

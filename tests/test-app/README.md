@@ -7,8 +7,9 @@ The one APK that exercises the four things that distinguish this architecture (p
 | `custom_trustmanager` | `platform_tls` (conscrypt wrap) | PASS, and the app's `X509TrustManager` must report it was invoked |
 | `nsc_pins` | `platform_tls` | PASS |
 | `okhttp_pinner` | `okhttp_pinner` (DEX patch) | PASS |
+| `okhttp_real_pins` | OkHttp `CertificatePinner` with the server's real pins (`testPins`) against `testHostPlain`, a host outside the bogus NSC pin-set: the React Native / Retrofit case | PASS; with `surfaces.java_dex: false` it passes only with `real_chain: true` |
 | `untrusted_chain` | `platform_tls` (an `untrusted-root.badssl.com` chain, the no-proxy stand-in for interception) | PASS |
-| `post_handshake_digest` | app-specific post-handshake code | FAIL by design: needs a per-app target |
+| `post_handshake_digest` | app code that reads the session's chain and compares public-key hashes with `testPins` (`gradle.properties`) | FAIL at `max`; PASS with `real_chain: true` for the package (`peer_chain`) |
 | `webview` | `chromium` (WebView loads `untrusted-root.badssl.com`) | PASS once the Chromium verifier patch is in; FAIL with SSL error 3 otherwise |
 | `static_openssl` | `static_openssl` (a bundled OpenSSL 3.x, `libtestossl.so`, handshakes with `untrusted-root.badssl.com` under `SSL_VERIFY_PEER`, once through `TLS_client_method` and once through `TLS_method`; it connects directly, so Burp's system CA cannot make it pass) | PASS with `verify_result=0` twice; FAIL with `verify_result=19` untargeted; SKIP when the APK was built without `OPENSSL_DIR` |
 | `exec_bytes` (second button) | release check, plan §1.16 item 6 | PASS: every file-backed executable mapping is byte-identical to disk (read through `/proc/self/mem`, no native code) |

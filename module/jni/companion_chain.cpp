@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// pinning-haters — Zygisk-based TLS certificate pinning bypass for Android.
+// Copyright (C) 2026 morkin1792 and contributors.
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU General Public License as published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version. This program is distributed WITHOUT ANY WARRANTY;
+// see <https://www.gnu.org/licenses/> for details.
+#include "companion_chain.h"
+
+#include <ctype.h>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/uio.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "companion.h"
+#include "ipc.h"
+
+// The companion runs as root outside the app's uid, so the per-package redirect does not apply to
+// it: a connection from here reaches the real server. It completes a TLS handshake with the
+// platform BoringSSL (verification off: only the presented chain is wanted), and returns that chain.
+// Results are cached for the life of the companion process, which outlives app launches.
+namespace ph::chain {
+
+namespace {
+
+constexpr int NET_TIMEOUT_S = 5;
+constexpr time_t CACHE_TTL_S = 3600;  // ponytail: certificates rotate; an hour bounds a stale chain
+
+struct Ssl {
+    const void* (*TLS_method)();
+    void* (*SSL_CTX_new)(const void*);
+    void (*SSL_CTX_free)(void*);
+    void* (*SSL_new)(void*);
+    void (*SSL_free)(void*);
+    int (*SSL_set_fd)(void*, int);
+    int (*SSL_set_tlsext_host_name)(void*, const char*);
+    int (*SSL_connect)(void*);
+    const void* (*SSL_get0_peer_certificates)(const void*);
+    size_t (*sk_num)(const void*);
+    void* (*sk_value)(const void*, size_t);
+    const uint8_t* (*CRYPTO_BUFFER_data)(const void*);
+    size_t (*CRYPTO_BUFFER_len)(const void*);
+};
+Ssl g_ssl{};
+bool g_ssl_ok = false;
+pthread_once_t g_ssl_once = PTHREAD_ONCE_INIT;
+
+void* sym(void* h1, void* h2, const char* a, const char* b = nullptr) {
+    for (void* h : {h1, h2}) {
+        if (!h) continue;
+        if (void* p = dlsym(h, a)) return p;
+        if (b)
+            if (void* p = dlsym(h, b)) return p;
+    }
+    return nullptr;
+}
+
+void load_ssl() {
+    void* ssl = dlopen("libssl.so", RTLD_NOW | RTLD_LOCAL);
+    void* crypto = dlopen("libcrypto.so", RTLD_NOW | RTLD_LOCAL);
+    if (!ssl || !crypto) {
+        note("real_chain: cannot load the platform BoringSSL (%s)", dlerror());
+        return;
+    }
+#define LOAD(name, ...) g_ssl.name = reinterpret_cast<decltype(g_ssl.name)>(sym(ssl, crypto, #name, ##__VA_ARGS__))
+    LOAD(TLS_method);
+    LOAD(SSL_CTX_new);
+    LOAD(SSL_CTX_free);
+    LOAD(SSL_new);
+    LOAD(SSL_free);
+    LOAD(SSL_set_fd);
+    LOAD(SSL_set_tlsext_host_name);
+    LOAD(SSL_connect);
+    LOAD(SSL_get0_peer_certificates);
+    LOAD(sk_num, "OPENSSL_sk_num");
+    LOAD(sk_value, "OPENSSL_sk_value");
+    LOAD(CRYPTO_BUFFER_data);
+    LOAD(CRYPTO_BUFFER_len);
+#undef LOAD
+    const void* const* fns = reinterpret_cast<const void* const*>(&g_ssl);
+    g_ssl_ok = true;
+    for (size_t i = 0; i < sizeof(g_ssl) / sizeof(void*); i++) g_ssl_ok = g_ssl_ok && fns[i];
+    if (!g_ssl_ok) note("real_chain: the platform BoringSSL lacks a function the fetch needs");
+}
+
+bool valid_host(const std::string& h) {
+    if (h.empty() || h.size() > ipc::CHAIN_HOST_MAX) return false;
+    for (char c : h)
+        if (!(isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_')) return false;
+    return true;
+}
+
+int connect_to(const std::string& host, uint16_t port) {
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* res = nullptr;
+    char service[8];
+    snprintf(service, sizeof(service), "%u", port);
+    if (const int rc = getaddrinfo(host.c_str(), service, &hints, &res); rc != 0) {
+        note("real_chain: %s: name lookup failed (%s)", host.c_str(), gai_strerror(rc));
+        return -1;
+    }
+    int fd = -1;
+    for (addrinfo* a = res; a && fd < 0; a = a->ai_next) {
+        fd = socket(a->ai_family, a->ai_socktype | SOCK_CLOEXEC | SOCK_NONBLOCK, a->ai_protocol);
+        if (fd < 0) continue;
+        if (connect(fd, a->ai_addr, a->ai_addrlen) != 0 && errno != EINPROGRESS) {
+            close(fd);
+            fd = -1;
+            continue;
+        }
+        pollfd pfd{fd, POLLOUT, 0};
+        int err = 0;
+        socklen_t len = sizeof(err);
+        if (poll(&pfd, 1, NET_TIMEOUT_S * 1000) <= 0 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err) {
+            close(fd);
+            fd = -1;
+        }
+    }
+    freeaddrinfo(res);
+    if (fd < 0) {
+        note("real_chain: %s:%u: no address accepted a connection", host.c_str(), port);
+        return -1;
+    }
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
+    timeval tv{NET_TIMEOUT_S, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    return fd;
+}
+
+// [uint32 len][der]... leaf first, or empty when the server could not be reached.
+std::vector<uint8_t> fetch_chain(const std::string& host, uint16_t port) {
+    std::vector<uint8_t> out;
+    pthread_once(&g_ssl_once, load_ssl);
+    if (!g_ssl_ok) return out;
+    const int fd = connect_to(host, port);
+    if (fd < 0) return out;
+    void* ctx = g_ssl.SSL_CTX_new(g_ssl.TLS_method());
+    void* ssl = ctx ? g_ssl.SSL_new(ctx) : nullptr;
+    // BoringSSL's client default is SSL_VERIFY_NONE: the handshake completes whatever is presented.
+    if (ssl && g_ssl.SSL_set_tlsext_host_name(ssl, host.c_str()) == 1 && g_ssl.SSL_set_fd(ssl, fd) == 1 &&
+        g_ssl.SSL_connect(ssl) == 1) {
+        if (const void* sk = g_ssl.SSL_get0_peer_certificates(ssl)) {
+            for (size_t i = 0, n = g_ssl.sk_num(sk); i < n; i++) {
+                const void* buf = g_ssl.sk_value(sk, i);
+                const uint32_t len = static_cast<uint32_t>(g_ssl.CRYPTO_BUFFER_len(buf));
+                if (out.size() + 4 + len > ipc::CHAIN_MAX) break;
+                const uint8_t* der = g_ssl.CRYPTO_BUFFER_data(buf);
+                out.insert(out.end(), reinterpret_cast<const uint8_t*>(&len), reinterpret_cast<const uint8_t*>(&len) + 4);
+                out.insert(out.end(), der, der + len);
+            }
+        }
+    }
+    if (out.empty()) note("real_chain: %s:%u: TLS handshake failed or no chain presented", host.c_str(), port);
+    if (ssl) g_ssl.SSL_free(ssl);
+    if (ctx) g_ssl.SSL_CTX_free(ctx);
+    close(fd);
+    return out;
+}
+
+struct Cached {
+    time_t at;
+    std::vector<uint8_t> chain;
+};
+pthread_mutex_t g_cache_lock = PTHREAD_MUTEX_INITIALIZER;
+std::map<std::string, Cached> g_cache;  // "host:port"; failures are not cached
+
+std::vector<uint8_t> chain_for(const std::string& host, uint16_t port) {
+    const std::string key = host + ":" + std::to_string(port);
+    const time_t now = time(nullptr);
+    pthread_mutex_lock(&g_cache_lock);
+    const auto it = g_cache.find(key);
+    if (it != g_cache.end() && now - it->second.at < CACHE_TTL_S) {
+        std::vector<uint8_t> hit = it->second.chain;
+        pthread_mutex_unlock(&g_cache_lock);
+        return hit;
+    }
+    pthread_mutex_unlock(&g_cache_lock);
+    std::vector<uint8_t> chain = fetch_chain(host, port);
+    if (!chain.empty()) {
+        pthread_mutex_lock(&g_cache_lock);
+        g_cache[key] = {now, chain};
+        pthread_mutex_unlock(&g_cache_lock);
+    }
+    return chain;
+}
+
+struct Channel {
+    int request;
+    pid_t pid;
+    uid_t uid;
+};
+
+// The pid came from SO_PEERCRED while the process was still a zygote child; by the first request it
+// runs as the app's uid. A pid that no longer does (the app died and the number was reused) gets
+// nothing written into it.
+bool still_the_app(pid_t pid, uid_t uid) {
+    char path[32], line[128];
+    snprintf(path, sizeof(path), "/proc/%d/status", pid);
+    FILE* f = fopen(path, "re");
+    if (!f) return false;
+    bool ok = false;
+    while (fgets(line, sizeof(line), f)) {
+        unsigned real;
+        if (sscanf(line, "Uid: %u", &real) == 1) {
+            ok = real == uid;
+            break;
+        }
+    }
+    fclose(f);
+    return ok;
+}
+
+bool write_remote(pid_t pid, uint64_t addr, const void* data, size_t len) {
+    iovec local{const_cast<void*>(data), len};
+    iovec remote{reinterpret_cast<void*>(addr), len};
+    return process_vm_writev(pid, &local, 1, &remote, 1, 0) == static_cast<ssize_t>(len);
+}
+
+void* serve_thread(void* arg) {
+    const Channel ch = *static_cast<Channel*>(arg);
+    delete static_cast<Channel*>(arg);
+    ipc::ChainRequest rq;
+    // Ends when the app process exits (EOF on the request pipe) or breaks the protocol.
+    while (read_all(ch.request, &rq, sizeof(rq))) {
+        if (rq.host_len == 0 || rq.host_len > ipc::CHAIN_HOST_MAX || !rq.reply_addr) break;
+        std::string host(rq.host_len, '\0');
+        if (!read_all(ch.request, host.data(), rq.host_len)) break;
+        std::vector<uint8_t> chain = valid_host(host) && rq.port ? chain_for(host, rq.port) : std::vector<uint8_t>{};
+        if (!still_the_app(ch.pid, ch.uid)) break;
+        // length and body, then the id the app is polling for.
+        std::vector<uint8_t> msg(sizeof(uint32_t) + chain.size());
+        const uint32_t length = static_cast<uint32_t>(chain.size());
+        memcpy(msg.data(), &length, sizeof(length));
+        if (!chain.empty()) memcpy(msg.data() + sizeof(length), chain.data(), chain.size());
+        if (!write_remote(ch.pid, rq.reply_addr + offsetof(ipc::ChainReply, length), msg.data(), msg.size()) ||
+            !write_remote(ch.pid, rq.reply_addr + offsetof(ipc::ChainReply, id), &rq.id, sizeof(rq.id)))
+            break;
+    }
+    close(ch.request);
+    return nullptr;
+}
+
+}  // namespace
+
+void serve(int request_fd, int pid, unsigned uid) {
+    pthread_t t;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    auto* ch = new Channel{request_fd, static_cast<pid_t>(pid), static_cast<uid_t>(uid)};
+    if (pthread_create(&t, &attr, serve_thread, ch) != 0) {
+        delete ch;
+        close(request_fd);
+    }
+    pthread_attr_destroy(&attr);
+}
+
+}  // namespace ph::chain

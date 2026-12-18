@@ -1,0 +1,11 @@
+android/
+build/
+.dart_tool/
+.idea/
+*.iml
+.metadata
+pubspec.lock
+analysis_options.yaml
+test/
+
+.flutter-plugins*

@@ -4,7 +4,8 @@
   "packages": {
     "com.example.targetapp": {},
     "com.example.hardened": { "stealth": "balanced" },
-    "com.example.ignoresproxy": { "redirect": "192.168.1.10:8081" }
+    "com.example.ignoresproxy": { "redirect": "192.168.1.10:8081" },
+    "com.example.pinsbyhand": { "redirect": "192.168.1.10:8081", "real_chain": true }
   },
   "relax_hostname_verification": false,
   "surfaces": {

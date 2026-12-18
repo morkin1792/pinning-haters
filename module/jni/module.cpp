@@ -17,6 +17,7 @@
 #include "hooks/hook_manager.h"
 #include "ipc.h"
 #include "log/log.h"
+#include "tls/tls_hooks.h"
 #include "zygisk.hpp"
 
 // Zygisk entry. preAppSpecialize asks the companion whether this package is a target;
@@ -43,6 +44,7 @@ public:
 
     void preAppSpecialize(zygisk::AppSpecializeArgs* args) override {
         fd_ = -1;
+        chain_request_ = -1;
         target_ = false;
         decision_ = {};
 
@@ -64,6 +66,21 @@ public:
             return unload();
         }
         target_ = true;
+        // real_chain request pipe, same SELinux reasoning as the log pipe below; replies come back
+        // into this process's memory (tls/peer_chain.cpp).
+        if (decision_.flags & ph::FLAG_REAL_CHAIN) {
+            int rq[2];
+            if (pipe2(rq, O_CLOEXEC) == 0) {
+                if (ph::send_fd(fd, rq[0])) {
+                    fcntl(rq[1], F_SETFL, O_NONBLOCK);
+                    chain_request_ = rq[1];
+                    api_->exemptFd(chain_request_);
+                } else {
+                    close(rq[1]);
+                }
+                close(rq[0]);
+            }
+        }
         // Log channel, only when the user asked for logs. SELinux shapes it: this Zygisk socket is
         // zygote-labelled and the app domain may not write to it after specialization; a socket the
         // companion creates is magisk-labelled and zygote may not even receive it (file_receive denied
@@ -95,6 +112,7 @@ public:
         // Re-mapped before the hooks go live: once they are, other threads write this library's data
         // (originals, DEX table), and a write landing between a page's copy and its mremap would be lost.
         if (decision_.flags & ph::FLAG_SELF_REMAP) ph::hide::remap_self();
+        ph::tls::real_chain_init(chain_request_);
         ph::hooks::install(decision_);
         // DLCLOSE_MODULE_LIBRARY is never set here: our replacement functions live in this library.
     }
@@ -107,6 +125,7 @@ private:
     zygisk::Api* api_ = nullptr;
     JNIEnv* env_ = nullptr;
     int fd_ = -1;  // log channel, or -1
+    int chain_request_ = -1;  // real_chain: request pipe (write end), or -1
     bool target_ = false;
     ph::ipc::Decision decision_{};
 };

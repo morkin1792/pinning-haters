@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "art/aot_fallback.h"
+#include "companion_chain.h"
 #include "config/config.h"
 #include "ipc.h"
 
@@ -37,14 +38,7 @@
 // log files, oat eviction. The app side sends one Request and gets one Decision.
 namespace ph {
 
-namespace {
-
-constexpr time_t LOG_MAX_AGE = 7 * 24 * 3600;
-constexpr off_t LOG_MAX_BYTES = 100 * 1024 * 1024;
-constexpr uid_t AID_APP_START = 10000;
-constexpr off_t LOG_FILE_MAX_BYTES = 16 * 1024 * 1024;  // one launch; the directory cap is LOG_MAX_BYTES
 constexpr off_t NOTE_MAX_BYTES = 1024 * 1024;
-constexpr int SECONDARY_WALK_CAP = 20000;  // ponytail: entries visited per app data dir; parse package-dex-usage.list if this ever bites
 
 void timestamp(char* out, size_t n) {
     timespec ts;
@@ -77,6 +71,15 @@ void note(const char* fmt, ...) {
     write_all(fd, line, n);
     close(fd);
 }
+
+namespace {
+
+constexpr time_t LOG_MAX_AGE = 7 * 24 * 3600;
+constexpr off_t LOG_MAX_BYTES = 100 * 1024 * 1024;
+constexpr uid_t AID_APP_START = 10000;
+constexpr off_t LOG_FILE_MAX_BYTES = 16 * 1024 * 1024;  // one launch; the directory cap is LOG_MAX_BYTES
+constexpr int SECONDARY_WALK_CAP = 20000;  // ponytail: entries visited per app data dir; parse package-dex-usage.list if this ever bites
+
 
 std::string prop(const char* name) {
     char v[PROP_VALUE_MAX] = {};
@@ -374,7 +377,24 @@ void companion_main(int client) {
     const std::string redirect = sync_redirect(req.uid, rule == cfg.packages.end() ? "" : rule->second.redirect);
 
     const bool ok = write_all(client, &d, sizeof(d));
-    if (!ok || !d.target || !(d.flags & FLAG_LOG_ENABLED)) {
+    if (!ok || !d.target) {
+        close(client);
+        return;
+    }
+    if (d.flags & FLAG_REAL_CHAIN) {
+        // The request pipe's read end, sent right after the Decision (module.cpp). Replies are written
+        // into the process on the other end of this socket, so its pid comes from the kernel.
+        int request = -1;
+        ucred cred{};
+        socklen_t cred_len = sizeof(cred);
+        pollfd cfd{client, POLLIN, 0};
+        if (getsockopt(client, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) == 0 && cred.pid > 0 &&
+            poll(&cfd, 1, 3000) > 0)
+            request = recv_fd(client);
+        if (request >= 0) chain::serve(request, cred.pid, req.uid);
+        else note("real_chain channel from %s not established (errno=%d)", req.package, errno);
+    }
+    if (!(d.flags & FLAG_LOG_ENABLED)) {
         close(client);
         return;
     }

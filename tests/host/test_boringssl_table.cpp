@@ -15,6 +15,7 @@
 #include "got/got_hook.h"
 #include "log/log.h"
 #include "tls/boringssl_table.h"
+#include "tls/chain_swap.h"
 #include "tls/openssl_table.h"
 
 using namespace ph;
@@ -22,6 +23,7 @@ using namespace ph;
 // The module's sink is Android-only; the locator only logs.
 namespace ph::log {
 void write(ipc::LogLevel, const char*, ...) {}
+void coverage(SurfaceId, const char*, ...) {}
 }  // namespace ph::log
 
 static int checks = 0;
@@ -239,8 +241,57 @@ static int locate_in_file(const char* path, bool expect_found) {
     return 0;
 }
 
+// real_chain's data-layout helpers: the SAN reader, the certs-slot anchor and the hand-built stack.
+int chain_swap_checks() {
+    using namespace chain_swap;
+    char host[64];
+    // subjectAltName extension: OID, OCTET STRING, GeneralNames { dNSName "example.com" }.
+    const uint8_t san[] = {0x30, 0x16, 0x06, 0x03, 0x55, 0x1d, 0x11, 0x04, 0x0f, 0x30, 0x0d, 0x82, 0x0b,
+                           'e',  'x',  'a',  'm',  'p',  'l',  'e',  '.',  'c',  'o',  'm'};
+    CHECK(leaf_dns_name(san, sizeof(san), host, sizeof(host)) && strcmp(host, "example.com") == 0);
+    // critical flag, an rfc822Name first, then a wildcard dNSName.
+    const uint8_t san2[] = {0x06, 0x03, 0x55, 0x1d, 0x11, 0x01, 0x01, 0xff, 0x04, 0x0d, 0x30, 0x0b,
+                            0x81, 0x02, 'a',  'b',  0x82, 0x05, '*',  '.',  'a',  '.',  'b'};
+    CHECK(leaf_dns_name(san2, sizeof(san2), host, sizeof(host)) && strcmp(host, "a.b") == 0);
+    CHECK(!leaf_dns_name(san, sizeof(san), host, 5));          // does not fit
+    CHECK(!leaf_dns_name(san, sizeof(san) - 4, host, sizeof(host)));  // truncated: length runs past the end
+    const uint8_t bad[] = {0x06, 0x03, 0x55, 0x1d, 0x11, 0x04, 0x06, 0x30, 0x04, 0x82, 0x02, 'a', '/'};
+    CHECK(!leaf_dns_name(bad, sizeof(bad), host, sizeof(host)));  // not a host name
+    const uint8_t none[] = {0x30, 0x03, 0x02, 0x01, 0x05};
+    CHECK(!leaf_dns_name(none, sizeof(none), host, sizeof(host)));
+
+    // A DER SEQUENCE of 100 bytes stands in for a certificate.
+    std::string cert(100, '\x05');
+    cert[0] = 0x30;
+    cert[1] = 98;
+    const std::vector<std::string> ders = {cert, cert};
+    static void* stack;  // immortal by design; static so the leak checker sees it as reachable
+    stack = make_buffer_stack(ders);
+    CHECK(stack != nullptr);
+    std::string leaf;
+    CHECK(leaf_of(stack, &leaf) && leaf == cert);
+    CHECK(!leaf_of(nullptr, &leaf));
+    CHECK(!leaf_of(reinterpret_cast<void*>(uintptr_t{0x1000}), &leaf));  // unmapped: refused, not a crash
+    uintptr_t junk[8] = {};
+    CHECK(!leaf_of(junk, &leaf));  // num == 0
+
+    // SSL_SESSION stand-in: `certs` sits in the word before the one holding the method table.
+    static const int table = 0;
+    auto* session = static_cast<uintptr_t*>(calloc(0x200 / sizeof(uintptr_t), sizeof(uintptr_t)));
+    session[17] = reinterpret_cast<uintptr_t>(stack);
+    session[18] = reinterpret_cast<uintptr_t>(&table);
+    void** slot = find_certs_slot(session, &table);
+    CHECK(slot == reinterpret_cast<void**>(&session[17]) && *slot == stack);
+    session[18] = 0;
+    CHECK(find_certs_slot(session, &table) == nullptr);
+    free(session);
+    CHECK(make_buffer_stack({}) == nullptr);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (synthetic()) return 1;
+    if (chain_swap_checks()) return 1;
     bool expect_found = true;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--absent") == 0) {
