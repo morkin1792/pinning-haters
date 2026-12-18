@@ -18,6 +18,10 @@ All notable changes to pinning-haters are recorded here. The format follows
   (`tests/test-app/mtls/serve.sh`). Verified on Android 11.
 - WebUI: a hint, with a one-tap fix, when a targeted app can open web logins in a browser that is
   not targeted; a switch for the client-certificate export.
+- WebUI: a targeted app that the root manager excludes from modules (APatch Exclude, Magisk
+  DenyList) is marked `excluded`, with the reason nothing reaches it.
+- `tools/app_survey.sh`: launches a list of installed apps under the module and prints what it found
+  in each.
 - `tools/device_matrix.py`: runs the fixture apps through every configuration on a phone and
   compares each verdict with the expectation. `docs/device-matrix.md` has the procedure and the
   results per device; `docs/tradeoffs.md` says in plain language what each option gives and costs.

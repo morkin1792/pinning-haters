@@ -31,6 +31,7 @@ let apps = new Map();        // package -> { label, version }
 const expanded = new Set();  // targeted apps whose settings are open; survives re-renders
 let logLines = [];
 let browser = null;          // package that opens web links, or null when the phone asks each time
+let excluded = new Set();    // packages the root manager keeps modules out of (APatch Exclude, Magisk DenyList)
 const opensWeb = new Map();  // package -> does it ship the Custom Tabs client (web logins in the browser)
 
 // ---- shell bridge --------------------------------------------------------------------------
@@ -211,6 +212,23 @@ async function loadBrowser() {
   } catch (_) { browser = null; }
 }
 
+// A root manager's "hide root from this app" list also keeps every Zygisk module out of the app: a
+// targeted app on that list gets nothing, silently. APatch keeps the list in package_config
+// (pkg,exclude,...), Magisk in its DenyList.
+async function loadExcluded() {
+  const found = new Set();
+  try {
+    const out = await exec("cat /data/adb/ap/package_config 2>/dev/null; echo ---; magisk --denylist ls 2>/dev/null; true");
+    const [apatch, magisk] = out.split('---');
+    for (const line of (apatch || '').split('\n')) {
+      const [pkg, exclude] = line.split(',');
+      if (exclude === '1') found.add(pkg.trim());
+    }
+    for (const line of (magisk || '').split('\n')) if (line.includes('|')) found.add(line.split('|')[0].trim());
+  } catch (_) { /* no list readable: say nothing */ }
+  excluded = found;
+}
+
 async function appOpensWeb(pkg) {
   if (opensWeb.has(pkg)) return opensWeb.get(pkg);
   let yes = false;
@@ -260,6 +278,7 @@ function renderTargets() {
       if (rule.stealth) chips.append(el('span', 'chip', rule.stealth));
       if (rule.redirect) chips.append(el('span', 'chip', 'proxy'));
       if (!realChainOn(rule)) chips.append(el('span', 'chip', 'no real chain'));
+      if (excluded.has(name)) chips.append(el('span', 'chip warn', 'excluded'));
     };
     fillChips();
     const summary = el('summary', 'approw');
@@ -353,8 +372,13 @@ function renderTargets() {
       flow.hidden = false;
     });
 
+    const hidden = el('p', 'hint');
+    hidden.hidden = !excluded.has(name);
+    hidden.textContent = 'Your root manager excludes this app from modules (APatch: Exclude, Magisk: DenyList), so nothing on this page reaches it. Take it off that list to intercept it.';
+
     const body = el('div', 'body');
     body.append(
+      hidden,
       field(tierCap, sel),
       field(redirectCap, rd, 'The proxy must accept direct HTTP and TLS. Burp: enable "Support invisible proxying" on the listener.'),
       field(el('span', 'cap', 'Extra redirect ports'), ports, 'Ports 80 and 443 are always redirected. Add others only for HTTP or TLS traffic.'),
@@ -568,7 +592,7 @@ function init() {
   $('log-filter').oninput = renderLog;
   $('save').onclick = saveConfig;
   exec(`sed -n 's/^version=//p' ${MOD}/module.prop`).then((v) => { $('version').textContent = v.trim(); }, () => {});
-  loadBrowser().then(loadConfig).then(loadApps);
+  Promise.all([loadBrowser(), loadExcluded()]).then(loadConfig).then(loadApps);
 }
 
 init();

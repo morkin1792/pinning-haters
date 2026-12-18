@@ -11,6 +11,9 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
 - **Traffic another app sends for the target.** The redirect and every override are per app. A
   login opened in a Custom Tab is the browser's traffic; a download handed to the system is the
   system's. Target the browser as well (the WebUI points this out when the app can open web pages).
+- **An app the root manager hides root from.** APatch's Exclude list and Magisk's DenyList also keep
+  every Zygisk module out of the app. Targeting such an app does nothing and leaves no log. The
+  WebUI marks it `excluded`; take it off that list (and hide root some other way) to intercept it.
 - **Mutual TLS.** A server that demands a client certificate refuses the proxy with pinning fully
   off. `export_client_cert` saves a software key for the proxy; a key in the Android Keystore
   cannot be exported by anything, and that app cannot be intercepted by a proxy.

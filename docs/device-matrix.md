@@ -27,6 +27,18 @@ table below.
 The phone's `config.json` is put back at the end. Scenarios that cannot run (no proxy, no internet on
 the phone) are printed as `pending`, never as failures.
 
+## Real apps
+
+The fixtures say whether each mechanism works; `tools/app_survey.sh` says what a real app is made
+of. It targets a list of installed apps, launches each one, and prints the surfaces the module
+patched or could not reach, the servers whose real chain it fetched, the number of connections sent
+to the proxy, and the two usual reasons for silence (excluded by the root manager; gone seconds
+after launch). Whether the app's API is then readable is a look at the proxy's history.
+
+```sh
+PH_DEVICE=<serial> tools/app_survey.sh <proxy-ip:port> 40 <package> <package> ...
+```
+
 ## What the checks stand for
 
 | check | the kind of app it represents |

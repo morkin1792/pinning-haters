@@ -150,3 +150,4 @@ dialog form { text-align: right; }
 #status { flex: 1; font-size: 13px; color: var(--muted); min-width: 0; }
 #status.err { color: var(--err); }
 #save:not(.dirty) { background: var(--field); color: var(--muted); }
+.chip.warn { color: var(--warn); border-color: var(--warn); }

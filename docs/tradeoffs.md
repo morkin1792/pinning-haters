@@ -27,6 +27,7 @@ does not look.
 
 | Situation | Why | What to do |
 |---|---|---|
+| Nothing happens at all for one app, and it has no log | The root manager is hiding root from that app (APatch "Exclude", Magisk DenyList), which also keeps this module out of it. | Take the app off that list. The settings page marks such apps "excluded". |
 | A login that opens in the browser | That traffic belongs to the browser, not the app. | Target the browser too. The settings page says so when the app can open web pages. |
 | The app quits or shows "rooted device" before any traffic | That is root or tamper detection, not pinning. | A separate module (rootcheck-haters). |
 | The server answers the app but not the proxy, with pinning off | Either the server wants a client certificate (the log says so), or it recognises the proxy by how it talks TLS. | Export the client certificate; for the second case change the proxy's TLS settings. |
