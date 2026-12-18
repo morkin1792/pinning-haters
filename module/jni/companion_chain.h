@@ -14,5 +14,6 @@ namespace ph::chain {
 // process closes its end. Replies are written into `pid`'s memory, only while it runs as `uid`.
 // Client certificates the app uploads (export_client_cert) are written under
 // /data/adb/pinning_haters/client_certs/<package>/.
-void serve(int request_fd, int pid, unsigned uid, const char* package);
+// `proxy` is "ip:port" of an HTTP CONNECT proxy to fetch chains through, or "" for direct.
+void serve(int request_fd, int pid, unsigned uid, const char* package, const char* proxy);
 }  // namespace ph::chain

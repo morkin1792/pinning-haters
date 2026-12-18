@@ -145,7 +145,9 @@ The complete schema is `examples/config.example.json`:
 | `stealth` | `"max"` \| `"balanced"` \| `"compat"` | `"max"` | Global tier ceiling. Every target carries a `min_tier`; only targets at or below the ceiling are installed. See [stealth-tiers.md](stealth-tiers.md). |
 | `packages` | object | `{}` | Package name → per-package options. An empty value `{}` means "target with the global settings". Empty object: the module is inert. |
 | `packages.<pkg>.stealth` | tier string | inherits `stealth` | Replaces the global ceiling **for that package only**, in either direction. |
-| `packages.<pkg>.real_chain` | bool | `false` | **Prototype.** The app's Java TLS stack (conscrypt) reports the server's *real* certificate chain instead of the proxy's: its `TrustManager`s, Network Security Config pins and any code that reads `SSLSession.getPeerCertificates()` see genuine certificates, while the connection still ends at the proxy. The root companion fetches each chain with its own direct handshake to the same host name (port 443 for engine sockets), once per host per hour. Covers pinning written by hand in the app, which no library hook reaches. See [Showing the app the real chain](#showing-the-app-the-real-chain-real_chain). |
+| `real_chain` | bool | `true` | Show targeted apps the server's *real* certificate chain instead of the proxy's, so pinning an app wrote by hand passes while its traffic still goes to the proxy. The root companion reads each chain with one connection of its own to the server, about once an hour per server. See [Showing the app the real chain](#showing-the-app-the-real-chain-real_chain). |
+| `packages.<pkg>.real_chain` | bool | the global value | The same for one package; `false` opts that app out. |
+| `real_chain_proxy` | `"<ipv4>:<port>"` | unset | An HTTP proxy (CONNECT) the companion fetches real chains through, for a phone that cannot reach the servers itself or when the fetch should leave from another address. A plain forwarding proxy, not the interception proxy. |
 | `packages.<pkg>.redirect` | `"<ipv4>:<port>"` | unset | Send that package's TCP 80 and 443 to a proxy listener with a firewall rule on its uid, for apps that ignore the system proxy. Off unless set. See [Apps that ignore the system proxy](#apps-that-ignore-the-system-proxy). |
 | `packages.<pkg>.export_client_cert` | bool | `false` | Mutual TLS: when the app presents a client certificate, save the certificate chain and its private key to `/data/adb/pinning_haters/client_certs/<package>/<host>-<hash>.pem` (root, 0600). Only for keys that exist in the app's memory; a key in the Android Keystore cannot be exported and the log says so. See [Client certificates](#client-certificates-export_client_cert). |
 | `packages.<pkg>.redirect_ports` | array of port numbers | `[]` | Further TCP ports of that package sent to the same listener, for an API that is not on 80 or 443 (up to 16). Only with `redirect`. The listener still has to learn the destination from the request: a Host header that names the port, or the TLS server name. Shown in the launch log as `redirect=<ip:port>+8443,9443`. |
@@ -255,7 +257,7 @@ What to know before turning it on:
 
 ## Showing the app the real chain (`real_chain`)
 
-Prototype, verified on Android 11 only. Some apps pin in their own code after the handshake: they
+On by default for every targeted app; verified on Android 11 only. Some apps pin in their own code after the handshake: they
 read `getPeerCertificates()` and compare key hashes with a list. No library entry point exists for
 that, so instead of patching the check, `real_chain` changes what it reads.
 
@@ -294,6 +296,12 @@ What each stack gets:
 | WebView, Cronet | not yet: Chromium reads the chain in its own code; the `chromium` patch still makes them connect |
 | OpenSSL/BoringSSL the app ships as shared libraries (`libssl.so` next to libcurl, gRPC or the app's own code): the certificate getters a native pin check calls, `SSL_get_peer_certificate`, `SSL_get1_peer_certificate`, `SSL_get0_peer_certificate`, `SSL_get_peer_cert_chain`, `SSL_get0_verified_chain` | real chain, as X509 objects parsed by the bundled library's own `d2i_X509` |
 | TLS linked statically into the app's library (OpenSSL, or BoringSSL used through its custom-verify API), Conscrypt bundled by the app, Go, Rust, Unity, Mono | not yet; the existing overrides still apply where they exist |
+
+The fetch is the feature's one cost: the phone connects to each server itself, outside the
+interception proxy, and the server sees that connection. `real_chain_proxy` sends the fetch through a
+plain HTTP proxy instead, which also serves a phone that has no route to the servers. A failed fetch
+is remembered for two minutes, and after three failures in a row nothing is fetched for two minutes,
+so a phone with no internet of its own does not make every first connection wait.
 
 Other limits: engine sockets carry no fd, so their port is assumed to be 443. If the companion cannot reach the
 server, the log says `the companion found no chain` and the proxy's chain stays visible, so the

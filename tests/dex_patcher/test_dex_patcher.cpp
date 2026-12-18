@@ -121,7 +121,7 @@ int main(int argc, char** argv) {
     }
     CHECK(okhttp_ok == 6);  // four okhttp3 overloads, two com.squareup.okhttp
     CHECK(hostname_ok == 2);
-    CHECK(absent == 12);  // Apache (4), OkHttp 2 hostname verifier (2), Worklight (6): not in the fixture
+    CHECK(absent == 6);  // Apache (4), OkHttp 2 hostname verifier (2): not in the fixture
     CHECK(cronet_ok == 2);
     CHECK(reporter_ok == 1);
 

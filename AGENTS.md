@@ -1457,3 +1457,25 @@ seen working on a device ("pending checks"); add to that list instead of leaving
 A scenario that cannot run is reported as pending, never as a failure: on the day the tool was
 written the test phone's Wi-Fi passed ping and no TCP data, and three of four columns were pending
 for that reason alone.
+
+### Owner decisions of 2026-12-18: real chain by default, no single-vendor rows
+
+- **`real_chain` is on by default for targeted apps.** The owner weighed its one cost, an extra
+  connection from the phone to each server, against the module's purpose (a rooted test device) and
+  found it acceptable. Per-package `real_chain: false` and the top-level `real_chain: false` remain.
+  This is a default that adds network activity, which "When to escalate" reserves for the owner; it
+  was the owner who asked. With it the roles are settled: showing the app the real chain is the
+  main mechanism wherever a stack supports it, and the overrides are what remains when the chain
+  cannot be fetched.
+- **A default-on fetch must not make a broken network worse.** Failed fetches are cached for two
+  minutes and three failures in a row pause fetching for two minutes; the app side caches "no
+  chain" for the life of the process. `real_chain_proxy` (an HTTP CONNECT proxy) carries the fetch
+  when the phone has no route of its own, and also when the fetch should not leave from the phone's
+  address. It was written on a day when the test phone's Wi-Fi passed ping and no TCP data.
+- **No rows for a single vendor's SDK.** The IBM MobileFirst rows (`vendor_pinner`) were removed a
+  day after they were added: one vendor, signatures never checked against the SDK, and its verifier
+  reads the session's chain, which `real_chain` makes real. The rule: a row is for a library many
+  apps ship worldwide *and* for which the real chain is not a complete answer. Kept under that
+  rule: OkHttp (and its message anchor), Cronet's verifier and pins, the appmattus CT library,
+  TrustKit's reporter (it fires whenever a fetch failed), the two Flutter pinning plugins (their
+  check is a separate connection that the real chain covers only when the fetch works).

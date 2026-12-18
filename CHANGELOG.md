@@ -35,13 +35,15 @@ All notable changes to pinning-haters are recorded here. The format follows
   enforced natively. Verified on Android 11 with the test app's `cronet_pins` check (Cronet 119,
   pins that match nothing, bypass off): `ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN` untargeted, HTTP 200
   targeted.
-- `vendor_pinner` surface: IBM MobileFirst / Worklight's post-handshake pinning verifier and its
-  pin-registration API. Not exercised against the SDK.
 - `real_chain` for OpenSSL/BoringSSL shipped as shared libraries: the peer-certificate getters are
   hooked in the calling library and return X509 objects parsed from the real chain by the bundled
   library's own `d2i_X509`. Native pin checks in the style of libcurl's pinned public key pass. Test
   app check `dynamic_openssl`; `tools/fetch_testapp_deps.sh` now builds OpenSSL `shared`.
-- `packages.<pkg>.real_chain` (prototype, off unless set): the app's conscrypt reports the real
+- `real_chain` is **on by default** for targeted apps (owner decision); `packages.<pkg>.real_chain:
+  false` opts one app out, `real_chain: false` at the top level turns it off. `real_chain_proxy`
+  sends the companion's fetch through an HTTP proxy. Failed fetches are remembered, and a run of
+  them pauses fetching, so a phone without its own internet does not stall.
+- `real_chain`: the app's conscrypt reports the real
   server's certificate chain, fetched by the root companion over a direct connection, instead of
   the proxy's. Pinning the app does by hand after the handshake (`getPeerCertificates()` digest
   checks) then passes with no app-specific hook. New surface `peer_chain`. Also for statically

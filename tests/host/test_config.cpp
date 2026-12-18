@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
         "aot":{"stat_hook_fallback":false},"hide":{"self_remap":false},"log":{"enabled":true,"verbose":true}})", &cfg));
     config::decide(cfg, "x", &d);
     CHECK(d.target && d.tier == Tier::BALANCED);
-    CHECK(d.flags == (FLAG_RELAX_HOSTNAME | FLAG_LOG_ENABLED | FLAG_LOG_VERBOSE));
+    CHECK(d.flags == (FLAG_RELAX_HOSTNAME | FLAG_LOG_ENABLED | FLAG_LOG_VERBOSE | FLAG_REAL_CHAIN));  // real_chain: on by default
     CHECK(d.surfaces == (SURFACE_PLATFORM_TLS | SURFACE_JAVA_DEX | SURFACE_FOREIGN_RUNTIME));
     config::decide(cfg, "y", &d);
     CHECK(d.target && d.tier == Tier::COMPAT);
@@ -94,11 +94,22 @@ int main(int argc, char** argv) {
     config::decide(cfg, "a.b", &rc);
     CHECK(rc.target && (rc.flags & FLAG_REAL_CHAIN));
     config::decide(cfg, "c.d", &rc);
-    CHECK(rc.target && !(rc.flags & FLAG_REAL_CHAIN));
+    CHECK(rc.target && (rc.flags & FLAG_REAL_CHAIN));  // on by default
+    CHECK(config::parse(R"({"real_chain":false,"packages":{"a.b":{"real_chain":true},"c.d":{},"e.f":{"real_chain":false}}})", &cfg));
+    config::decide(cfg, "a.b", &rc);
+    CHECK(rc.flags & FLAG_REAL_CHAIN);  // the package's own setting wins
+    config::decide(cfg, "c.d", &rc);
+    CHECK(!(rc.flags & FLAG_REAL_CHAIN));
+    CHECK(config::parse(R"({"packages":{"e.f":{"real_chain":false}}})", &cfg));
+    config::decide(cfg, "e.f", &rc);
+    CHECK(!(rc.flags & FLAG_REAL_CHAIN));
+    CHECK(config::parse(R"({"real_chain_proxy":"10.0.0.9:3128"})", &cfg) && cfg.real_chain_proxy == "10.0.0.9:3128");
+    CHECK(config::parse(R"({"real_chain_proxy":""})", &cfg) && cfg.real_chain_proxy.empty());
+    CHECK(!config::parse(R"({"real_chain_proxy":"proxy.lan:3128"})", &cfg) && cfg.real_chain_proxy.empty());
     CHECK(!config::parse(R"({"packages":{"a.b":{"real_chain":"yes"}}})", &cfg));
     CHECK(config::parse(R"({"packages":{"a.b":{"export_client_cert":true}}})", &cfg));
     config::decide(cfg, "a.b", &rc);
-    CHECK((rc.flags & FLAG_CLIENT_CERT) && !(rc.flags & FLAG_REAL_CHAIN));
+    CHECK(rc.flags & FLAG_CLIENT_CERT);
     CHECK(!config::parse(R"({"packages":{"a.b":{"export_client_cert":1}}})", &cfg));
     // Comments are tolerated (people annotate their config).
     CHECK(config::parse("{\n // targets\n \"packages\": {\"z\": {}}\n}", &cfg));

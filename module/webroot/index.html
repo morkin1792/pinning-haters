@@ -61,6 +61,13 @@ try {
   </div>
   <h2 class="cap">Advanced</h2>
   <ul id="adv-toggles" class="toggles"></ul>
+  <div class="field">
+    <span class="cap">Fetch real chains through</span>
+    <input type="text" id="chain-proxy" placeholder="empty: the phone connects itself" autocapitalize="off" spellcheck="false"
+           aria-label="HTTP proxy for fetching real certificate chains, as ip:port">
+    <p class="hint">Only when the phone cannot reach the servers itself: the <code>ip:port</code> of a plain HTTP
+    proxy (not your interception proxy) that can.</p>
+  </div>
 </details>
 
 <details class="card fold" id="logs">
@@ -97,16 +104,21 @@ try {
 
 <dialog id="realchain-info">
   <h2>Real certificate chain</h2>
-  <p>For apps that still refuse the proxy after pinning is off: code that compares the server's
-  certificate by hand after connecting, in Java, in Dart (Flutter) or in native code over a bundled
-  OpenSSL. No library hook reaches such a check.</p>
+  <p>On by default. Some apps check the server's certificate themselves after connecting, in
+  Java, in Flutter or in native code. No patch can find a check the app wrote itself, so instead the
+  app is shown the certificates the real server presents. Its check then passes on its own, while
+  the traffic still goes to your proxy.</p>
   <dl>
-    <dt>What it does</dt>
-    <dd>The app is handed the certificates the real server presents, while its traffic still goes
-    to your proxy. Its own checks then pass on their own.</dd>
     <dt>What it costs</dt>
-    <dd>The phone makes one extra connection of its own to each server, about once an hour, to read
-    its certificates. A server the phone cannot reach directly keeps showing the proxy's.</dd>
+    <dd>To read those certificates, the phone connects to each server once by itself (about once
+    an hour per server), not through your interception proxy. The server sees that connection
+    coming from the phone.</dd>
+    <dt>When the phone has no internet of its own</dt>
+    <dd>Nothing breaks: the app sees the proxy's certificates as before, and the other
+    overrides still apply. To keep it working, give a plain HTTP proxy under Settings.</dd>
+    <dt>When to turn it off</dt>
+    <dd>When that extra connection must not happen, for example a server that only allows certain
+    addresses and logs the rest.</dd>
     <dt>Not covered</dt>
     <dd>WebView and Cronet, and TLS built into the app's own library.</dd>
   </dl>

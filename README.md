@@ -25,6 +25,11 @@ pinning-haters is a Zygisk module that turns off certificate pinning in the apps
 - **Brings the traffic to your proxy.** Flutter and most native code ignore the system proxy.
   Give such an app a proxy address and its traffic goes there, from outside the app: no proxy
   setting or VPN on the phone, and no CA certificate to install.
+- **Handles pinning the app wrote itself.** Some apps compare the server's certificate by hand
+  after connecting, where no patch can find the check. Targeted apps are shown the certificates the
+  real server presents, so their own check passes while the traffic still goes to your proxy. To
+  read them, the phone makes one connection of its own to each server.
+  [What that means](docs/tradeoffs.md).
 - **Tells you what happened.** Each launch can write a log that names every pinning surface it
   found, whether it was reached, and what to change when it was not.
 

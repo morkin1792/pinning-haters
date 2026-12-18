@@ -391,7 +391,9 @@ void companion_main(int client) {
         if (getsockopt(client, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) == 0 && cred.pid > 0 &&
             poll(&cfd, 1, 3000) > 0)
             request = recv_fd(client);
-        if (request >= 0) chain::serve(request, cred.pid, req.uid, safe_package_name(req.package) ? req.package : "unknown");
+        if (request >= 0)
+            chain::serve(request, cred.pid, req.uid, safe_package_name(req.package) ? req.package : "unknown",
+                         cfg.real_chain_proxy.c_str());
         else note("real_chain channel from %s not established (errno=%d)", req.package, errno);
     }
     if (!(d.flags & FLAG_LOG_ENABLED)) {

@@ -6,9 +6,10 @@
     "com.example.hardened": { "stealth": "balanced" },
     "com.example.ignoresproxy": { "redirect": "192.168.1.10:8081" },
     "com.example.oddports": { "redirect": "192.168.1.10:8081", "redirect_ports": [8443, 9443] },
-    "com.example.pinsbyhand": { "redirect": "192.168.1.10:8081", "real_chain": true },
+    "com.example.noextraconnection": { "redirect": "192.168.1.10:8081", "real_chain": false },
     "com.example.mutualtls": { "export_client_cert": true }
   },
+  "real_chain": true,
   "relax_hostname_verification": false,
   "surfaces": {
     "platform_tls": true,

@@ -12,7 +12,9 @@
 // that belongs here. Anything invoked as a TrustManager during the handshake is already reached by
 // the conscrypt custom_verify wrap (targets_native.cpp) — bootclasspath classes are AOT-compiled
 // into the boot image before this module exists, and interface methods have no bytecode. Before
-// adding an entry, check which side of the handshake it runs on. The one exception is a library
+// adding an entry, check which side of the handshake it runs on. Rows are for libraries that many
+// apps ship; a single vendor's SDK does not get one (real_chain covers what reads the session's
+// chain). The one exception to the handshake rule is a library
 // that turns the TrustManager's rejection into an outbound signal (PIN_REPORTING below): the wrap
 // overrides the verdict but, by design, not that side effect.
 namespace ph {
@@ -103,25 +105,6 @@ const JavaTarget kJavaTargets[] = {
     {"Lorg/chromium/net/impl/CronetEngineBuilderImpl;", "enablePublicKeyPinningBypassForLocalTrustAnchors",
      "(Z)Lorg/chromium/net/impl/CronetEngineBuilderImpl;", RETURN_THIS, Tier::MAX, SurfaceId::CRONET_PINS,
      "Cronet CronetEngineBuilderImpl.enablePublicKeyPinningBypassForLocalTrustAnchors"},
-
-    // IBM MobileFirst / Worklight. Its pinning is a hostname verifier that compares the peer's public
-    // key after the handshake, plus the API that registers the pinned key. Signatures follow the
-    // Apache X509HostnameVerifier interface the class implements; taken from public unpinning
-    // scripts, not checked against an SDK build (a wrong overload reports method-absent, nothing more).
-#define WL_VERIFIER "Lcom/worklight/wlclient/certificatepinning/HostNameVerifierWithCertificatePinning;"
-    {WL_VERIFIER, "verify", "(Ljava/lang/String;Ljavax/net/ssl/SSLSocket;)V", RETURN_VOID, Tier::MAX,
-     SurfaceId::VENDOR_PINNER, "Worklight HostNameVerifierWithCertificatePinning.verify(String, SSLSocket)"},
-    {WL_VERIFIER, "verify", "(Ljava/lang/String;Ljava/security/cert/X509Certificate;)V", RETURN_VOID, Tier::MAX,
-     SurfaceId::VENDOR_PINNER, "Worklight HostNameVerifierWithCertificatePinning.verify(String, X509Certificate)"},
-    {WL_VERIFIER, "verify", "(Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)V", RETURN_VOID, Tier::MAX,
-     SurfaceId::VENDOR_PINNER, "Worklight HostNameVerifierWithCertificatePinning.verify(String, String[], String[])"},
-    {WL_VERIFIER, "verify", "(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z", RETURN_TRUE, Tier::MAX,
-     SurfaceId::VENDOR_PINNER, "Worklight HostNameVerifierWithCertificatePinning.verify(String, SSLSession)"},
-#undef WL_VERIFIER
-    {"Lcom/worklight/wlclient/api/WLClient;", "pinTrustedCertificatePublicKey", "(Ljava/lang/String;)V", RETURN_VOID,
-     Tier::MAX, SurfaceId::VENDOR_PINNER, "MobileFirst WLClient.pinTrustedCertificatePublicKey(String)"},
-    {"Lcom/worklight/wlclient/api/WLClient;", "pinTrustedCertificatePublicKey", "([Ljava/lang/String;)V", RETURN_VOID,
-     Tier::MAX, SurfaceId::VENDOR_PINNER, "MobileFirst WLClient.pinTrustedCertificatePublicKey(String[])"},
 
     // Pin-failure reporting. The conscrypt wrap keeps the TrustManager running and only discards its
     // verdict, so TrustKit's PinningTrustManager still records the "failure" and hands it to its

@@ -14,6 +14,7 @@ const ADV_TOGGLES = [
   ['surfaces.platform_tls', true, 'Platform TLS', 'Platform trust, Network Security Config pins, TrustKit, custom TrustManagers.'],
   ['surfaces.java_dex', true, 'Java pinning', 'OkHttp CertificatePinner and other checks that run after the handshake.'],
   ['surfaces.bundled_tls', true, 'Bundled TLS libraries', 'OpenSSL or BoringSSL shipped inside the app: curl, gRPC, Flutter.'],
+  ['real_chain', true, 'Real certificate chain', "Show targeted apps the server's real certificates, so pinning they wrote by hand passes. The phone connects to each server once itself. Each app can opt out."],
   ['relax_hostname_verification', false, 'Relax hostname verification', 'Not pinning. Leave off unless your proxy certificate has the wrong name.'],
   ['aot.evict_oat', true, 'Evict compiled code', "Delete the app's compiled code before launch so DEX patches take effect. Slower app start."],
   ['aot.stat_hook_fallback', true, 'Compiled-code fallback', 'Hide compiled code in-process where it cannot be deleted.'],
@@ -115,6 +116,14 @@ function render() {
   renderTargets();
   renderResults();
   renderToggles($('adv-toggles'), ADV_TOGGLES);
+  const cp = $('chain-proxy');
+  cp.value = cfg.real_chain_proxy || '';
+  cp.onchange = () => {
+    const v = cp.value.trim();
+    if (v && !validRedirect(v)) { cp.value = cfg.real_chain_proxy || ''; return toast('The proxy must be <ipv4>:<port>', true); }
+    if (v) cfg.real_chain_proxy = v; else delete cfg.real_chain_proxy;
+    markDirty();
+  };
   renderToggles($('log-toggles'), LOG_TOGGLES);
   renderLogState();
 }
@@ -128,7 +137,7 @@ function renderToggles(ul, defs) {
     const cb = el('input', 'switch');
     cb.type = 'checkbox';
     cb.checked = typeof cur === 'boolean' ? cur : def;
-    cb.onchange = () => { setPath(path, cb.checked); markDirty(); renderLogState(); };
+    cb.onchange = () => { setPath(path, cb.checked); markDirty(); renderLogState(); if (path === 'real_chain') renderTargets(); };
     const text = el('span');
     text.append(el('b', '', title), el('small', '', desc));
     const label = el('label', 'toggle');
@@ -215,6 +224,9 @@ async function appOpensWeb(pkg) {
   return yes;
 }
 
+// real_chain is on unless the global switch or the app's own setting turns it off.
+function realChainOn(rule) { return typeof rule.real_chain === 'boolean' ? rule.real_chain : cfg.real_chain !== false; }
+
 function validRedirect(v) {
   const m = v.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/);
   return !!m && m.slice(1, 5).every((o) => +o <= 255) && +m[5] >= 1 && +m[5] <= 65535;
@@ -247,7 +259,7 @@ function renderTargets() {
       chips.textContent = '';
       if (rule.stealth) chips.append(el('span', 'chip', rule.stealth));
       if (rule.redirect) chips.append(el('span', 'chip', 'proxy'));
-      if (rule.real_chain) chips.append(el('span', 'chip', 'real chain'));
+      if (!realChainOn(rule)) chips.append(el('span', 'chip', 'no real chain'));
     };
     fillChips();
     const summary = el('summary', 'approw');
@@ -301,8 +313,9 @@ function renderTargets() {
     // Optional: the app is shown the server's real certificate chain (pinning written by hand, Dart).
     const rc = el('input');
     rc.type = 'checkbox';
-    rc.checked = rule.real_chain === true;
-    rc.onchange = () => { if (rc.checked) rule.real_chain = true; else delete rule.real_chain; fillChips(); markDirty(); };
+    rc.checked = realChainOn(rule);
+    // Only a choice that differs from the global default is written down.
+    rc.onchange = () => { if (rc.checked === (cfg.real_chain !== false)) delete rule.real_chain; else rule.real_chain = rc.checked; fillChips(); markDirty(); };
     const rcLabel = el('label', 'check');
     rcLabel.append(rc, ' Show the app the real certificate chain');
     const rcCap = el('span', 'cap', 'Real chain');

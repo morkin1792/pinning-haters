@@ -21,6 +21,9 @@ table below.
        --testapp tests/test-app/build-manual/app-debug.apk --flutterapp <flutter apk> --out docs/device-matrix.md
    ```
 
+   When the phone has no internet of its own, add `--fetch-proxy <ip:port>` (a plain HTTP proxy):
+   the `proxy+real_chain` column then runs, the two direct columns stay pending.
+
 The phone's `config.json` is put back at the end. Scenarios that cannot run (no proxy, no internet on
 the phone) are printed as `pending`, never as failures.
 
@@ -48,7 +51,7 @@ named app) settles.
 | `real_chain`, the redirect and the client-certificate export on KernelSU and Magisk | The companion writes into the app's memory and runs `iptables`; whether those root managers' SELinux domains allow both is unverified. |
 | Static BoringSSL real chain on other engines | Verified on Flutter 3.50.3 and one older engine. The session layout is discovered at run time and refused when it does not match. |
 | Cronet from Google Play Services | The patches name Cronet's own classes; whether Play Services' copy keeps those names is unverified (the module was not present on the test phone). |
-| OkHttp 2 and IBM MobileFirst rows | Patch correctly in the fixture; no real app with them was at hand. |
+| OkHttp 2 rows | Patch correctly in the fixture; no real app with them was at hand. |
 | .NET (MAUI, Xamarin) | Expected to work through Android's TLS; no fixture. |
 | Client certificate through a proxy that requests one | Only the direct capture was exercised. |
 | `android.net.http.HttpEngine` (Android 14+) | Not covered by any patch: its verifier is part of the system. Needs a design, not a test. |
@@ -58,31 +61,30 @@ named app) settles.
 ## Redmi K20, Android 11 (API 30), APatch + Zygisk Next, 2026-12-18
 
 Direct internet from the phone: **no** (the Wi-Fi it was on passed ping but no TCP data that day).
-Proxy: Burp, invisible listener, reachable.
+Proxy: Burp, invisible listener. Real chains fetched through a plain HTTP proxy (`--fetch-proxy`).
 
 | check | untargeted | targeted | proxy | proxy+real_chain |
 |---|---|---|---|---|
-| `custom_trustmanager` | pending | pending | PASS | pending |
-| `nsc_pins` | pending | pending | PASS | pending |
-| `okhttp_pinner` | pending | pending | PASS | pending |
-| `okhttp_real_pins` | pending | pending | PASS | pending |
-| `untrusted_chain` | pending | pending | PASS | pending |
-| `post_handshake_digest` | pending | pending | FAIL | pending |
-| `static_openssl` | pending | pending | PASS | pending |
-| `dynamic_openssl` | pending | pending | FAIL | pending |
-| `cronet_pins` | pending | pending | PASS | pending |
-| `client_cert` | pending | pending | PASS | pending |
-| `client_cert_keystore` | pending | pending | PASS | pending |
-| `webview` | pending | pending | PASS | pending |
-| `dart_post_handshake` | pending | pending | FAIL | pending |
-| `dart_bad_cert_callback` | pending | pending | PASS | pending |
+| `custom_trustmanager` | pending | pending | PASS | PASS |
+| `nsc_pins` | pending | pending | PASS | PASS |
+| `okhttp_pinner` | pending | pending | PASS | PASS |
+| `okhttp_real_pins` | pending | pending | PASS | PASS |
+| `untrusted_chain` | pending | pending | PASS | PASS |
+| `post_handshake_digest` | pending | pending | FAIL | PASS |
+| `static_openssl` | pending | pending | PASS | PASS |
+| `dynamic_openssl` | pending | pending | FAIL | PASS |
+| `cronet_pins` | pending | pending | PASS | PASS |
+| `client_cert` | pending | pending | PASS | PASS |
+| `client_cert_keystore` | pending | pending | PASS | PASS |
+| `webview` | pending | pending | PASS | PASS |
+| `dart_post_handshake` | pending | pending | FAIL | PASS |
+| `dart_bad_cert_callback` | pending | pending | PASS | PASS |
 
-Every cell that ran matches the expectation. The three pending columns need the phone to reach the
-internet itself. Their decisive cells were each seen on this phone on 2026-12-17, one at a time,
-while its network worked: with `real_chain` on, `post_handshake_digest`, `okhttp_real_pins` (DEX
-patching off), `dynamic_openssl`, `dart_post_handshake` and `dart_bad_cert_callback` PASS; untargeted
-through the proxy, `cronet_pins` FAILs with `ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN` and the trust
-checks FAIL. The full matrix in one run is still owed.
+Every cell that ran matches the expectation: the three FAILs in `proxy` are the hand-written pin
+checks seeing the proxy's certificates, which is what `real_chain` then fixes. `untargeted` and
+`targeted` need the phone to reach the internet itself and are owed. Seen separately on this phone:
+untargeted through the proxy, `cronet_pins` FAILs with `ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN` and the
+trust checks FAIL; with DEX patching off, `okhttp_real_pins` passes on the real chain alone.
 
 Also verified here by hand: the minified build of the test app (`MINIFY=1`) passes `okhttp_pinner`
 through the string anchor; a request to a `redirect_ports` port reaches the proxy; the exported

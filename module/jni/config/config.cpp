@@ -113,7 +113,10 @@ bool parse(const std::string& text, Config* out) {
                 }
                 if (const json* c = field(rule, "real_chain")) {
                     if (!c->is_boolean()) out->error += "'packages." + name + ".real_chain' must be true|false; ";
-                    else r.real_chain = c->get<bool>();
+                    else {
+                        r.real_chain = c->get<bool>();
+                        r.has_real_chain = true;
+                    }
                 }
                 if (const json* c = field(rule, "export_client_cert")) {
                     if (!c->is_boolean()) out->error += "'packages." + name + ".export_client_cert' must be true|false; ";
@@ -124,6 +127,11 @@ bool parse(const std::string& text, Config* out) {
         }
     }
     out->relax_hostname_verification = get_bool(root, "relax_hostname_verification", false, out);
+    out->real_chain = get_bool(root, "real_chain", true, out);
+    if (const json* p = field(root, "real_chain_proxy")) {
+        if (!p->is_string() || (!p->get<std::string>().empty() && !parse_redirect(p->get<std::string>(), &out->real_chain_proxy)))
+            out->error += "'real_chain_proxy' must be \"<ipv4>:<port>\"; ";
+    }
     if (const json* s = field(root, "surfaces")) {
         set_surface(&out->surfaces, SURFACE_PLATFORM_TLS, get_bool(*s, "platform_tls", true, out));
         set_surface(&out->surfaces, SURFACE_JAVA_DEX, get_bool(*s, "java_dex", true, out));
@@ -171,7 +179,7 @@ void decide(const Config& cfg, const char* package, ipc::Decision* d) {
     if (it == cfg.packages.end()) return;
     d->target = 1;
     if (it->second.has_tier) d->tier = it->second.tier;  // per-package override of the global ceiling
-    if (it->second.real_chain) d->flags |= FLAG_REAL_CHAIN;
+    if (it->second.has_real_chain ? it->second.real_chain : cfg.real_chain) d->flags |= FLAG_REAL_CHAIN;
     if (it->second.export_client_cert) d->flags |= FLAG_CLIENT_CERT;
 }
 

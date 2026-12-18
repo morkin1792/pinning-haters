@@ -7,26 +7,32 @@ This is the check to run on a phone the module has not seen before (another Andr
 root manager): it needs no knowledge of the module, only adb, the module installed and the fixture
 APKs. A cell that differs from the expectation is the finding.
 
-    PH_DEVICE=<adb serial> tools/device_matrix.py [--proxy <ip:port>] [--out results.md]
+    PH_DEVICE=<adb serial> tools/device_matrix.py [--proxy <ip:port>] [--fetch-proxy <ip:port>] [--out results.md]
         [--testapp tests/test-app/build-manual/app-debug.apk] [--flutterapp <apk>] [--pin <unlock pin>]
 
 Scenarios for the test app (dev.pinninghaters.testapp):
   untargeted          the package is not in the config; the app talks straight to the servers
   targeted            in the config, no redirect: every override, real network
-  proxy               + redirect to --proxy: interception, the app sees the proxy's certificates
-  proxy+real_chain    + real_chain: interception, the app sees the real certificates
+  proxy               + redirect to --proxy, real_chain off: interception, the app sees the proxy's certificates
+  proxy+real_chain    + redirect, real_chain on (the default): interception, the app sees the real certificates
 The last two need --proxy (an interception proxy that accepts direct TLS: Burp with invisible
-proxying). `untargeted`, `targeted` and `proxy+real_chain` need the phone itself to reach the
-internet, because the app (or the module's own certificate fetch) connects directly; when it cannot,
-they are reported as pending instead of as failures.
+proxying). `untargeted` and `targeted` need the phone itself to reach the internet, because the app
+connects directly; `proxy+real_chain` needs it too, for the module's own certificate fetch, unless
+--fetch-proxy names a plain HTTP proxy the phone can reach (it becomes `real_chain_proxy`). What
+cannot run is reported as pending instead of as a failure.
+
+The Flutter fixture is given the test host's current leaf fingerprint at launch, read from this
+machine, so its APK does not go stale when the host renews its certificate.
 
 The mutual-TLS checks need tests/test-app/mtls/serve.sh running on the phone; without it they SKIP.
 The phone's config.json is restored at the end.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -106,14 +112,24 @@ def run_testapp(phone, wait=150):
         time.sleep(5)
         out = phone.sh("logcat -d -s pinning-haters-test:I AndroidRuntime:E")
         verdicts = dict(re.findall(r"pinning-haters-test: ([a-z_]+) (PASS|FAIL|SKIP)", out))
-        if "webview" in verdicts or "FATAL EXCEPTION" in out:
+        # Another app crashing in the background also logs under AndroidRuntime: only ours counts.
+        if "webview" in verdicts or ("Process: " + TESTAPP) in out:
             break
     phone.sh("am force-stop " + TESTAPP)
     return verdicts
 
 
-def run_flutter(phone, wait=45):
-    phone.sh("logcat -c; cd /; am force-stop %s; am start -n %s/.MainActivity >/dev/null 2>&1" % (FLUTTER, FLUTTER))
+def leaf_sha1(host):
+    """SHA-1 of the leaf the host presents to this machine, or None."""
+    try:
+        return hashlib.sha1(ssl.PEM_cert_to_DER_cert(ssl.get_server_certificate((host, 443), timeout=15))).hexdigest()
+    except Exception:
+        return None
+
+
+def run_flutter(phone, pin, wait=45):
+    route = " --es route /pin/%s" % pin if pin else ""
+    phone.sh("logcat -c; cd /; am force-stop %s; am start -n %s/.MainActivity%s >/dev/null 2>&1" % (FLUTTER, FLUTTER, route))
     verdicts = {}
     deadline = time.time() + wait
     while time.time() < deadline and len(verdicts) < 2:
@@ -135,10 +151,12 @@ def coverage(phone, package):
     return sorted(lines)
 
 
-def scenario_config(base, scenario, proxy):
+def scenario_config(base, scenario, proxy, fetch_proxy):
     cfg = json.loads(json.dumps(base))
     cfg.setdefault("packages", {})
     cfg.setdefault("log", {})["enabled"] = True
+    if fetch_proxy:
+        cfg["real_chain_proxy"] = fetch_proxy
     for package in (TESTAPP, FLUTTER):
         cfg["packages"].pop(package, None)
         if scenario == "untargeted":
@@ -146,8 +164,8 @@ def scenario_config(base, scenario, proxy):
         rule = {}
         if scenario in NEEDS_PROXY:
             rule["redirect"] = proxy
-        if scenario == "proxy+real_chain":
-            rule["real_chain"] = True
+        if scenario in NEEDS_PROXY:
+            rule["real_chain"] = scenario == "proxy+real_chain"
         cfg["packages"][package] = rule
     return cfg
 
@@ -155,6 +173,8 @@ def scenario_config(base, scenario, proxy):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--proxy")
+    ap.add_argument("--fetch-proxy")
+    ap.add_argument("--flutter-host", default="example.com", help="the host the Flutter fixture was built for")
     ap.add_argument("--out")
     ap.add_argument("--testapp")
     ap.add_argument("--flutterapp")
@@ -178,6 +198,8 @@ def main():
     have_test, have_flutter = phone.installed(TESTAPP), phone.installed(FLUTTER)
     direct = phone.direct_internet()
     proxy_ok = bool(args.proxy) and phone.reaches(args.proxy)
+    fetch_ok = bool(args.fetch_proxy) and phone.reaches(args.fetch_proxy)
+    flutter_pin = leaf_sha1(args.flutter_host) if have_flutter else None
 
     original = phone.read_config()
     results, cover, skipped = {}, {}, {}
@@ -186,17 +208,18 @@ def main():
             if scenario in NEEDS_PROXY and not proxy_ok:
                 skipped[scenario] = "no --proxy given" if not args.proxy else "the phone cannot reach %s" % args.proxy
                 continue
-            if scenario in NEEDS_DIRECT and not direct:
-                skipped[scenario] = "the phone has no direct internet access"
+            if scenario in NEEDS_DIRECT and not direct and not (scenario == "proxy+real_chain" and fetch_ok):
+                skipped[scenario] = "the phone has no direct internet access" + (
+                    "" if scenario != "proxy+real_chain" else " and no reachable --fetch-proxy")
                 continue
-            phone.write_config(scenario_config(original, scenario, args.proxy))
+            phone.write_config(scenario_config(original, scenario, args.proxy, args.fetch_proxy if fetch_ok else None))
             verdicts = {}
             if have_test:
                 verdicts.update(run_testapp(phone))
                 if scenario != "untargeted":
                     cover[scenario] = coverage(phone, TESTAPP)
             if have_flutter:
-                verdicts.update(run_flutter(phone))
+                verdicts.update(run_flutter(phone, flutter_pin))
                 if scenario != "untargeted":
                     cover[scenario] = sorted(set(cover.get(scenario, []) + coverage(phone, FLUTTER)))
             results[scenario] = verdicts
@@ -205,7 +228,10 @@ def main():
         phone.sh("svc power stayon false")
 
     out = ["## %s, Android %s (API %s), module %s" % (model, release, api, version), ""]
-    out.append("Direct internet from the phone: %s. Proxy: %s." % ("yes" if direct else "**no**", (args.proxy + (" reachable" if proxy_ok else " **not reachable**")) if args.proxy else "none given"))
+    out.append("Direct internet from the phone: %s. Proxy: %s. Real chains fetched %s." % (
+        "yes" if direct else "**no**",
+        (args.proxy + (" reachable" if proxy_ok else " **not reachable**")) if args.proxy else "none given",
+        "through " + args.fetch_proxy if fetch_ok else "directly"))
     if not have_test:
         out.append("The test app is not installed (--testapp).")
     if not have_flutter:

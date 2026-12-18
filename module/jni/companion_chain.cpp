@@ -24,6 +24,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <iterator>
 #include <map>
 #include <string>
 #include <utility>
@@ -41,7 +42,12 @@ namespace ph::chain {
 
 namespace {
 
-constexpr int NET_TIMEOUT_S = 5;
+constexpr int NET_TIMEOUT_S = 4;
+// A fetch that failed is not repeated for this long, and after a run of failures nothing is fetched
+// for a while: real_chain is on by default, and on a network where the phone reaches no server every
+// first connection would otherwise wait for a timeout.
+constexpr time_t FAILURE_TTL_S = 120;
+constexpr int FAILURES_BEFORE_PAUSE = 3;
 constexpr time_t CACHE_TTL_S = 3600;  // ponytail: certificates rotate; an hour bounds a stale chain
 
 struct Ssl {
@@ -108,8 +114,9 @@ bool valid_host(const std::string& h) {
     return true;
 }
 
-int connect_to(const std::string& host, uint16_t port) {
+int connect_to(const std::string& host, uint16_t port, bool numeric = false) {
     addrinfo hints{};
+    if (numeric) hints.ai_flags = AI_NUMERICHOST;
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_STREAM;
     addrinfo* res = nullptr;
@@ -148,12 +155,34 @@ int connect_to(const std::string& host, uint16_t port) {
     return fd;
 }
 
+// A TCP connection to host:port through an HTTP proxy: CONNECT, then the socket is the tunnel.
+int connect_through(const std::string& proxy, const std::string& host, uint16_t port) {
+    const size_t colon = proxy.rfind(':');
+    const int fd = connect_to(proxy.substr(0, colon), static_cast<uint16_t>(atoi(proxy.c_str() + colon + 1)), true);
+    if (fd < 0) return -1;
+    const std::string target = host + ":" + std::to_string(port);
+    const std::string request = "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n\r\n";
+    std::string reply;
+    char c;
+    // The reply is read a byte at a time so nothing of the tunnel's own data is consumed.
+    if (write_all(fd, request.data(), request.size()))
+        while (reply.size() < 4096 && reply.find("\r\n\r\n") == std::string::npos && read(fd, &c, 1) == 1) reply += c;
+    if (reply.compare(0, 9, "HTTP/1.1 ") != 0 && reply.compare(0, 9, "HTTP/1.0 ") != 0) reply.clear();
+    if (reply.size() < 12 || reply.compare(9, 3, "200") != 0 || reply.find("\r\n\r\n") == std::string::npos) {
+        note("real_chain: proxy %s refused CONNECT %s (%s)", proxy.c_str(), target.c_str(),
+             reply.empty() ? "no HTTP answer" : reply.substr(0, reply.find('\r')).c_str());
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 // [uint32 len][der]... leaf first, or empty when the server could not be reached.
-std::vector<uint8_t> fetch_chain(const std::string& host, uint16_t port) {
+std::vector<uint8_t> fetch_chain(const std::string& host, uint16_t port, const std::string& proxy) {
     std::vector<uint8_t> out;
     pthread_once(&g_ssl_once, load_ssl);
     if (!g_ssl_ok) return out;
-    const int fd = connect_to(host, port);
+    const int fd = proxy.empty() ? connect_to(host, port) : connect_through(proxy, host, port);
     if (fd < 0) return out;
     void* ctx = g_ssl.SSL_CTX_new(g_ssl.TLS_method());
     void* ssl = ctx ? g_ssl.SSL_new(ctx) : nullptr;
@@ -183,25 +212,41 @@ struct Cached {
     std::vector<uint8_t> chain;
 };
 pthread_mutex_t g_cache_lock = PTHREAD_MUTEX_INITIALIZER;
-std::map<std::string, Cached> g_cache;  // "host:port"; failures are not cached
+std::map<std::string, Cached> g_cache;  // "host:port" → chain; an empty chain is a remembered failure
+int g_failures = 0;                     // consecutive failed fetches, any host
+time_t g_paused_until = 0;
+std::string g_last_proxy;               // a changed proxy setting forgets the failures
 
-std::vector<uint8_t> chain_for(const std::string& host, uint16_t port) {
+std::vector<uint8_t> chain_for(const std::string& host, uint16_t port, const std::string& proxy) {
     const std::string key = host + ":" + std::to_string(port);
     const time_t now = time(nullptr);
     pthread_mutex_lock(&g_cache_lock);
+    if (proxy != g_last_proxy) {
+        g_last_proxy = proxy;
+        g_failures = 0;
+        g_paused_until = 0;
+        for (auto it = g_cache.begin(); it != g_cache.end();) it = it->second.chain.empty() ? g_cache.erase(it) : std::next(it);
+    }
     const auto it = g_cache.find(key);
-    if (it != g_cache.end() && now - it->second.at < CACHE_TTL_S) {
-        std::vector<uint8_t> hit = it->second.chain;
+    const bool fresh = it != g_cache.end() && now - it->second.at < (it->second.chain.empty() ? FAILURE_TTL_S : CACHE_TTL_S);
+    if (fresh || now < g_paused_until) {
+        std::vector<uint8_t> hit = fresh ? it->second.chain : std::vector<uint8_t>{};
         pthread_mutex_unlock(&g_cache_lock);
         return hit;
     }
     pthread_mutex_unlock(&g_cache_lock);
-    std::vector<uint8_t> chain = fetch_chain(host, port);
+    std::vector<uint8_t> chain = fetch_chain(host, port, proxy);
+    pthread_mutex_lock(&g_cache_lock);
+    g_cache[key] = {now, chain};
     if (!chain.empty()) {
-        pthread_mutex_lock(&g_cache_lock);
-        g_cache[key] = {now, chain};
-        pthread_mutex_unlock(&g_cache_lock);
+        g_failures = 0;
+    } else if (++g_failures >= FAILURES_BEFORE_PAUSE) {
+        g_failures = 0;
+        g_paused_until = now + FAILURE_TTL_S;
+        note("real_chain: %d fetches in a row failed; not fetching for %ld s (does the phone reach the internet? see real_chain_proxy)",
+             FAILURES_BEFORE_PAUSE, static_cast<long>(FAILURE_TTL_S));
     }
+    pthread_mutex_unlock(&g_cache_lock);
     return chain;
 }
 
@@ -210,6 +255,7 @@ struct Channel {
     pid_t pid;
     uid_t uid;
     std::string package;
+    std::string proxy;
 };
 
 std::string base64(const uint8_t* p, size_t n) {
@@ -300,7 +346,7 @@ void* serve_thread(void* arg) {
             continue;
         }
         if (rq.kind != ipc::MSG_CHAIN || rq.blob_len || !rq.reply_addr) break;
-        std::vector<uint8_t> chain = valid_host(host) && rq.port ? chain_for(host, rq.port) : std::vector<uint8_t>{};
+        std::vector<uint8_t> chain = valid_host(host) && rq.port ? chain_for(host, rq.port, ch.proxy) : std::vector<uint8_t>{};
         if (!still_the_app(ch.pid, ch.uid)) break;
         // length and body, then the id the app is polling for.
         std::vector<uint8_t> msg(sizeof(uint32_t) + chain.size());
@@ -317,12 +363,12 @@ void* serve_thread(void* arg) {
 
 }  // namespace
 
-void serve(int request_fd, int pid, unsigned uid, const char* package) {
+void serve(int request_fd, int pid, unsigned uid, const char* package, const char* proxy) {
     pthread_t t;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    auto* ch = new Channel{request_fd, static_cast<pid_t>(pid), static_cast<uid_t>(uid), package};
+    auto* ch = new Channel{request_fd, static_cast<pid_t>(pid), static_cast<uid_t>(uid), package, proxy};
     if (pthread_create(&t, &attr, serve_thread, ch) != 0) {
         delete ch;
         close(request_fd);

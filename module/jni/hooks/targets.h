@@ -26,7 +26,6 @@ enum class SurfaceId : uint8_t {
     CHROMIUM,           // WebView / Cronet / HTTP3: Chromium's Java certificate verifier in the provider's DEX
     PIN_REPORTING,      // pin-failure reporters (TrustKit): side effects of a rejection the wrap overrides
     CRONET_PINS,        // Cronet's Java builder: public-key pins and the local-anchor bypass switch
-    VENDOR_PINNER,      // vendor SDK pinners that run after the handshake (IBM MobileFirst / Worklight)
     CLIENT_CERT,        // mutual TLS: the client certificate and key conscrypt hands to BoringSSL
     PEER_CHAIN,         // real_chain: conscrypt's SSL_get0_peer_certificates returns the server's real chain
     HOSTNAME_VERIFIER,  // opt-in group, not pinning

@@ -27,6 +27,7 @@ struct PackageRule {
     std::string redirect;  // "a.b.c.d:port", validated and normalised; empty → the app's traffic is left alone
     // Further TCP ports sent to the same listener (80 and 443 always are). Only with `redirect`.
     std::vector<uint16_t> redirect_ports;
+    bool has_real_chain = false;  // per-package override of the global default
     bool real_chain = false;
     bool export_client_cert = false;  // save the client certificate and key the app presents (mutual TLS)  // conscrypt sees the server's real chain, fetched by the companion
 };
@@ -35,6 +36,12 @@ struct Config {
     Tier stealth = Tier::MAX;
     std::map<std::string, PackageRule> packages;  // empty → the module does nothing. Non-negotiable default.
     bool relax_hostname_verification = false;
+    // Targeted apps are shown the server's real certificate chain unless this, or the package's own
+    // `real_chain`, says otherwise. On by default (owner decision, 2026-12-18).
+    bool real_chain = true;
+    // "a.b.c.d:port" of an HTTP proxy (CONNECT) the companion fetches real chains through, for a phone
+    // that does not reach the servers itself; empty → it connects directly.
+    std::string real_chain_proxy;
     uint8_t surfaces = SURFACE_PLATFORM_TLS | SURFACE_JAVA_DEX | SURFACE_BUNDLED_TLS;
     bool evict_oat = true;
     bool stat_hook_fallback = true;
