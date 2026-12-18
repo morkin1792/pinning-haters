@@ -107,6 +107,8 @@ constexpr uint8_t OPCODE_MOVE_RESULT_OBJECT = 0x0c;     // 11x  AA|op
 constexpr uint8_t OPCODE_RETURN_VOID = 0x0e;            // 10x
 constexpr uint8_t OPCODE_RETURN = 0x0f;                 // 11x  AA|op
 constexpr uint8_t OPCODE_RETURN_OBJECT = 0x11;          // 11x
+constexpr uint8_t OPCODE_CONST_STRING = 0x1a;          // 21c  AA|op BBBB (string@BBBB)
+constexpr uint8_t OPCODE_CONST_STRING_JUMBO = 0x1b;    // 31c  AA|op BBBBlo BBBBhi
 constexpr uint8_t OPCODE_CONST_4 = 0x12;                // 11n  B|A|op  (A = register, B = signed nibble)
 constexpr uint8_t OPCODE_NEW_INSTANCE = 0x22;           // 21c  AA|op BBBB  (type@BBBB)
 constexpr uint8_t OPCODE_AGET_OBJECT = 0x46;            // 23x  AA|op CC|BB  (vAA = vBB[vCC])

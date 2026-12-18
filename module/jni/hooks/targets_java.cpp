@@ -171,4 +171,14 @@ const JavaTarget kJavaTargets[] = {
 };
 const size_t kJavaTargetCount = sizeof(kJavaTargets) / sizeof(kJavaTargets[0]);
 
+const AnchorTarget kAnchorTargets[] = {
+    // OkHttp's pinner in a minified app: okhttp3.CertificatePinner is gone from the string table, but
+    // the message it throws is not. Both generations build it in the method that does the check
+    // (check(String, List) in 2.x/3.x, check$okhttp(String, Function0) in 4.x/5.x), and R8 may fuse
+    // the message with the text that follows it, hence a prefix.
+    {"Certificate pinning failure!", "Ljava/lang/String;", RETURN_VOID, Tier::MAX, SurfaceId::OKHTTP_PINNER,
+     "OkHttp CertificatePinner with minified names (found by its failure message)"},
+};
+const size_t kAnchorTargetCount = sizeof(kAnchorTargets) / sizeof(kAnchorTargets[0]);
+
 }  // namespace ph

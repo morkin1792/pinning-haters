@@ -147,6 +147,7 @@ The complete schema is `examples/config.example.json`:
 | `packages.<pkg>.stealth` | tier string | inherits `stealth` | Replaces the global ceiling **for that package only**, in either direction. |
 | `packages.<pkg>.real_chain` | bool | `false` | **Prototype.** The app's Java TLS stack (conscrypt) reports the server's *real* certificate chain instead of the proxy's: its `TrustManager`s, Network Security Config pins and any code that reads `SSLSession.getPeerCertificates()` see genuine certificates, while the connection still ends at the proxy. The root companion fetches each chain with its own direct handshake to the same host name (port 443 for engine sockets), once per host per hour. Covers pinning written by hand in the app, which no library hook reaches. See [Showing the app the real chain](#showing-the-app-the-real-chain-real_chain). |
 | `packages.<pkg>.redirect` | `"<ipv4>:<port>"` | unset | Send that package's TCP 80 and 443 to a proxy listener with a firewall rule on its uid, for apps that ignore the system proxy. Off unless set. See [Apps that ignore the system proxy](#apps-that-ignore-the-system-proxy). |
+| `packages.<pkg>.redirect_ports` | array of port numbers | `[]` | Further TCP ports of that package sent to the same listener, for an API that is not on 80 or 443 (up to 16). Only with `redirect`. The listener still has to learn the destination from the request: a Host header that names the port, or the TLS server name. Shown in the launch log as `redirect=<ip:port>+8443,9443`. |
 | `relax_hostname_verification` | bool | `false` | Also neutralise hostname verifiers (`okhttp3.internal.tls.OkHostnameVerifier`, an app-bundled Apache `AbstractVerifier`). Not `HttpsURLConnection`'s default verifier, which is bootclasspath. Hostname verification is not pinning; a proxy presenting a certificate for the right host does not need this. |
 | `surfaces.platform_tls` | bool | `true` | The conscrypt `custom_verify` wrap. |
 | `surfaces.java_dex` | bool | `true` | DEX patching at verification time. `okhttp_pinner` and `hostname_verifier` depend on it. |
@@ -241,6 +242,9 @@ the key, force-stop the app, start it again. A reboot clears every rule. Other p
 What to know before turning it on:
 
 - If the proxy is unreachable, the app has no HTTP or HTTPS at all until the key is removed.
+- Everything the app sends to those ports goes to the proxy, including the traffic of SDKs that
+  must not be intercepted (attestation, anti-fraud). When such a host makes the app refuse to
+  work, let it through on the proxy side: in Burp, add it under TLS pass-through.
 - A connection to an address that does not exist now succeeds (the proxy answers). An app that
   probes for exactly that can notice; see [threat-model.md](threat-model.md).
 - On kernels without IPv6 NAT the IPv6 UDP block is a plain reject, which the app sees as `EPERM`,

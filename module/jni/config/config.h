@@ -10,6 +10,7 @@
 
 #include <map>
 #include <string>
+#include <vector>
 
 #include "../ipc.h"
 
@@ -24,6 +25,8 @@ struct PackageRule {
     bool has_tier = false;
     Tier tier = Tier::MAX;
     std::string redirect;  // "a.b.c.d:port", validated and normalised; empty → the app's traffic is left alone
+    // Further TCP ports sent to the same listener (80 and 443 always are). Only with `redirect`.
+    std::vector<uint16_t> redirect_ports;
     bool real_chain = false;  // conscrypt sees the server's real chain, fetched by the companion
 };
 

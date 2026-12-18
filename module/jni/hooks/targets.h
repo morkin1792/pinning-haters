@@ -84,6 +84,19 @@ struct JavaTarget {
     const char* aux_ctor = nullptr;
 };
 
+// A Java method recognised by a string constant it loads instead of by its name, for libraries
+// whose class and method names minification removed. Every method of the DEX that loads a string
+// starting with `string_prefix`, returns void and takes `first_param` as its first parameter gets the
+// replacement. The shape test is what keeps a log line or a message builder from being patched.
+struct AnchorTarget {
+    const char* string_prefix;  // ASCII; matched against the start of a string constant
+    const char* first_param;    // type descriptor of the first parameter
+    ReplacementKind replacement;  // RETURN_VOID only: the shape test admits nothing else
+    Tier min_tier;
+    SurfaceId surface;
+    const char* label;
+};
+
 enum class HookStyle : uint8_t {
     GOT_IN_CONSUMER,     // rewrite the import slot in the calling library; no executable bytes change
     INLINE_IN_PROVIDER,  // shadowhook inline patch of the exporting library (balanced+)
@@ -148,6 +161,8 @@ struct RuntimeMarker {
 
 extern const JavaTarget kJavaTargets[];
 extern const size_t kJavaTargetCount;
+extern const AnchorTarget kAnchorTargets[];
+extern const size_t kAnchorTargetCount;
 extern const NativeTarget kNativeTargets[];
 extern const size_t kNativeTargetCount;
 extern const RuntimeMarker kRuntimeMarkers[];

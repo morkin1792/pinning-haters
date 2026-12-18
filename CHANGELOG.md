@@ -11,6 +11,12 @@ All notable changes to pinning-haters are recorded here. The format follows
   returns at once. The platform wrap overrides TrustKit's rejection but keeps its `TrustManager`
   running, so TrustKit used to POST the proxy's chain to its report URIs (Data Theorem's endpoint by
   default) and broadcast it in-process on every intercepted connection. Verified on Android 11.
+- `okhttp_pinner` in minified apps: when `okhttp3.CertificatePinner` has lost its name, the check
+  is found by the failure message it builds and patched the same way (`AnchorTarget`). Verified
+  on Android 11 with an R8-minified build of the test app (`MINIFY=1 tests/test-app/build_manual.sh`).
+- `packages.<pkg>.redirect_ports`: extra TCP ports for the per-package redirect. Verified on
+  Android 11.
+- WebUI: per-app "Real chain" switch and "Extra redirect ports" field.
 - `okhttp_pinner` also covers OkHttp 2.x (`com.squareup.okhttp.CertificatePinner`); its hostname
   verifier joins the opt-in `hostname_verifier` group.
 - `cronet_pins` surface: embedded Cronet's `addPublicKeyPins` and

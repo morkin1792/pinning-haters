@@ -221,6 +221,7 @@ function renderTargets() {
       chips.textContent = '';
       if (rule.stealth) chips.append(el('span', 'chip', rule.stealth));
       if (rule.redirect) chips.append(el('span', 'chip', 'proxy'));
+      if (rule.real_chain) chips.append(el('span', 'chip', 'real chain'));
     };
     fillChips();
     const summary = el('summary', 'approw');
@@ -254,6 +255,33 @@ function renderTargets() {
     const redirectCap = el('span', 'cap', 'Proxy redirect');
     redirectCap.append(infoButton('redirect-info', 'About the proxy redirect'));
 
+    // Optional: more TCP ports for the redirect, for an API that is not on 80 or 443.
+    const ports = el('input');
+    ports.type = 'text';
+    ports.inputMode = 'numeric';
+    ports.placeholder = '8443, 9443';
+    ports.setAttribute('aria-label', 'Extra TCP ports of ' + name + ' to redirect');
+    ports.value = (rule.redirect_ports || []).join(', ');
+    ports.onchange = () => {
+      const list = ports.value.split(/[\s,]+/).filter(Boolean).map(Number);
+      if (list.length > 16 || list.some(p => !Number.isInteger(p) || p < 1 || p > 65535)) {
+        ports.value = (rule.redirect_ports || []).join(', ');
+        return toast('Extra ports: up to 16 numbers between 1 and 65535', true);
+      }
+      if (list.length) rule.redirect_ports = list; else delete rule.redirect_ports;
+      markDirty();
+    };
+
+    // Optional: the app is shown the server's real certificate chain (pinning written by hand, Dart).
+    const rc = el('input');
+    rc.type = 'checkbox';
+    rc.checked = rule.real_chain === true;
+    rc.onchange = () => { if (rc.checked) rule.real_chain = true; else delete rule.real_chain; fillChips(); markDirty(); };
+    const rcLabel = el('label', 'check');
+    rcLabel.append(rc, ' Show the app the real certificate chain');
+    const rcCap = el('span', 'cap', 'Real chain');
+    rcCap.append(infoButton('realchain-info', 'About the real certificate chain'));
+
     const rm = el('button', 'danger', 'Remove');
     rm.type = 'button';
     rm.setAttribute('aria-label', 'Remove ' + name);
@@ -263,6 +291,8 @@ function renderTargets() {
     body.append(
       field(tierCap, sel),
       field(redirectCap, rd, 'The proxy must accept direct HTTP and TLS. Burp: enable "Support invisible proxying" on the listener.'),
+      field(el('span', 'cap', 'Extra redirect ports'), ports, 'Ports 80 and 443 are always redirected. Add others only for HTTP or TLS traffic.'),
+      field(rcCap, rcLabel),
       rm);
     const d = el('details', 'app');
     d.open = expanded.has(name);

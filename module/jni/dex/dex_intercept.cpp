@@ -167,6 +167,10 @@ int patch_dex(const uint8_t* dex, size_t size) {
     bool patchable = false;
     for (size_t i = 0; i < kJavaTargetCount && !patchable; i++)
         patchable = dex::class_present(v, kJavaTargets[i]) && !hooks::java_target_blocked(kJavaTargets[i]);
+    // ...or a string an anchor keys on: a minified library has no named class left to find.
+    for (size_t i = 0; i < kAnchorTargetCount && !patchable; i++)
+        patchable = dex::anchor_present(v, kAnchorTargets[i]) &&
+                    !hooks::java_target_blocked(*hooks::first_java_target(kAnchorTargets[i].surface));
 
     // The mapping must be MAP_PRIVATE (file-backed from the APK, or anonymous for an extracted entry),
     // so the write copies on write and touches neither the file nor any other process; the original
@@ -213,6 +217,19 @@ int patch_dex(const uint8_t* dex, size_t size) {
         } else {
             PH_LOGW("[java_dex] %s: %s", t.label, dex::patch_result_name(r));
         }
+    }
+    // Named rows first; what they patched no longer loads the anchor string, so the anchors only ever
+    // add the methods whose names minification took.
+    for (size_t i = 0; patchable && i < kAnchorTargetCount; i++) {
+        const AnchorTarget& t = kAnchorTargets[i];
+        if (t.min_tier > hooks::current_tier() || hooks::java_target_blocked(*hooks::first_java_target(t.surface))) continue;
+        const int n = dex::patch_anchored(v, t);
+        if (n == 0) continue;
+        const int s = static_cast<int>(t.surface);
+        present[s] += n;
+        applied[s] += n;
+        total += n;
+        PH_LOGD("[java_dex] patched %d method(s): %s", n, t.label);
     }
     if (patchable && !(prot_before & PROT_WRITE)) mprotect(reinterpret_cast<void*>(start), end - start, prot_before);
 

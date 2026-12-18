@@ -110,6 +110,17 @@ entries are absent (`apache_absent == 4`). Adding an entry changes those numbers
 
 Requirements: `javac`, and `d8` found through `D8`, `R8_JAR` or `ANDROID_HOME`.
 
+## `AnchorTarget`: a Java method found by a string it loads
+
+For a library whose names minification removes. `kAnchorTargets` (same file as `kJavaTargets`)
+names a string prefix, the type of the first parameter and a surface; every method of the DEX that
+loads a string with that prefix, returns `void` and takes that first parameter becomes
+`return-void`. The shape test is the safety: a method that only logs or formats the same message
+has another signature. The search is one binary search over the sorted string table when the
+string is absent, and a walk over whole instructions (never raw code units) when it is present.
+Only add an anchor whose string is specific to the check and stable across the library's versions.
+The fixture's `a.b` is the model: one method to patch, two decoys that must stay untouched.
+
 ## `NativeTarget`
 
 ```cpp

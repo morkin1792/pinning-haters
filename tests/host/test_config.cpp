@@ -80,6 +80,22 @@ int main(int argc, char** argv) {
     CHECK(!config::parse(R"({"packages":{"a.b":{"redirect":"proxy.lan:8080"}}})", &cfg));
     CHECK(cfg.packages.count("a.b") == 1 && cfg.packages["a.b"].redirect.empty());
     CHECK(strstr(cfg.error.c_str(), "redirect"));
+    // redirect_ports: extra TCP ports, numbers only, 80/443 and repeats dropped.
+    CHECK(config::parse(R"({"packages":{"a.b":{"redirect":"10.0.0.2:8080","redirect_ports":[8443,443,9443,8443]}}})", &cfg));
+    CHECK(cfg.packages["a.b"].redirect_ports == (std::vector<uint16_t>{8443, 9443}));
+    for (const char* bad : {R"([0])", R"([65536])", R"(["8443"])", R"(8443)", R"([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17])"}) {
+        const std::string text = std::string(R"({"packages":{"a.b":{"redirect":"10.0.0.2:8080","redirect_ports":)") + bad + "}}}";
+        CHECK(!config::parse(text, &cfg));
+        CHECK(cfg.packages["a.b"].redirect_ports.empty() && strstr(cfg.error.c_str(), "redirect_ports"));
+    }
+    // real_chain: a per-package boolean that becomes a Decision flag.
+    CHECK(config::parse(R"({"packages":{"a.b":{"real_chain":true},"c.d":{}}})", &cfg));
+    ipc::Decision rc{};
+    config::decide(cfg, "a.b", &rc);
+    CHECK(rc.target && (rc.flags & FLAG_REAL_CHAIN));
+    config::decide(cfg, "c.d", &rc);
+    CHECK(rc.target && !(rc.flags & FLAG_REAL_CHAIN));
+    CHECK(!config::parse(R"({"packages":{"a.b":{"real_chain":"yes"}}})", &cfg));
     // Comments are tolerated (people annotate their config).
     CHECK(config::parse("{\n // targets\n \"packages\": {\"z\": {}}\n}", &cfg));
     CHECK(cfg.packages.count("z") == 1);

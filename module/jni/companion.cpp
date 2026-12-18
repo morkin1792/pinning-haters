@@ -257,7 +257,8 @@ void serve_log(int client, int log_fd) {
 // the app falls back to TCP. IPv6 80 and 443 are refused so the app falls back to IPv4.
 // ponytail: IPv6 UDP uses REJECT, which the sender sees as EPERM (the errno Android's own firewall
 // gives); DNAT to [::1]:9 would look like a closed port but needs ip6 nat, absent on 4.14 kernels.
-// ponytail: ports 80 and 443 only; add a port list to the key if an app's API lives elsewhere.
+// Ports 80 and 443 always; `redirect_ports` adds TCP ports for an API that lives elsewhere. The
+// listener must still learn the destination from the request (Host header with its port, or SNI).
 constexpr uid_t AID_APP_END = 19999;
 constexpr uid_t AID_USER_OFFSET = 100000;
 pthread_mutex_t g_redirect_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -275,34 +276,28 @@ std::string run_script(const std::string& script) {
     return std::string(out, n);
 }
 
-std::string redirect_install_script(uid_t uid, const std::string& dest) {
+std::string redirect_install_script(uid_t uid, const std::string& dest, const std::vector<uint16_t>& extra_ports) {
     const std::string ip = dest.substr(0, dest.rfind(':'));
-    char buf[2000];
-    snprintf(buf, sizeof(buf),
-             "v4=ok; v6=ok\n"
-             "/system/bin/iptables-restore -w --noflush 2>/dev/null <<E || v4=failed\n"
-             "*nat\n"
-             ":ph_%1$u - [0:0]\n"
-             "-A ph_%1$u -p tcp --dport 443 ! -d %2$s -j DNAT --to-destination %3$s\n"
-             "-A ph_%1$u -p tcp --dport 80 ! -d %2$s -j DNAT --to-destination %3$s\n"
-             "-A ph_%1$u -p udp --dport 443 -j DNAT --to-destination 127.0.0.1:9\n"
-             "COMMIT\n"
-             "E\n"
-             "/system/bin/iptables -w -t nat -C OUTPUT -m owner --uid-owner %1$u -j ph_%1$u 2>/dev/null ||"
-             " /system/bin/iptables -w -t nat -I OUTPUT -m owner --uid-owner %1$u -j ph_%1$u 2>/dev/null || v4=failed\n"
-             "/system/bin/ip6tables-restore -w --noflush 2>/dev/null <<E || v6=failed\n"
-             "*filter\n"
-             ":ph_%1$u - [0:0]\n"
-             "-A ph_%1$u -p tcp --dport 443 -j REJECT --reject-with tcp-reset\n"
-             "-A ph_%1$u -p tcp --dport 80 -j REJECT --reject-with tcp-reset\n"
-             "-A ph_%1$u -p udp --dport 443 -j REJECT --reject-with icmp6-port-unreachable\n"
-             "COMMIT\n"
-             "E\n"
-             "/system/bin/ip6tables -w -C OUTPUT -m owner --uid-owner %1$u -j ph_%1$u 2>/dev/null ||"
-             " /system/bin/ip6tables -w -I OUTPUT -m owner --uid-owner %1$u -j ph_%1$u 2>/dev/null || v6=failed\n"
-             "echo v4=$v4 v6=$v6\n",
-             uid, ip.c_str(), dest.c_str());
-    return buf;
+    const std::string chain = "ph_" + std::to_string(uid);
+    std::vector<uint16_t> ports = {443, 80};
+    ports.insert(ports.end(), extra_ports.begin(), extra_ports.end());
+    std::string v4, v6;
+    for (const uint16_t port : ports) {
+        const std::string match = "-A " + chain + " -p tcp --dport " + std::to_string(port);
+        v4 += match + " ! -d " + ip + " -j DNAT --to-destination " + dest + "\n";
+        v6 += match + " -j REJECT --reject-with tcp-reset\n";
+    }
+    v4 += "-A " + chain + " -p udp --dport 443 -j DNAT --to-destination 127.0.0.1:9\n";
+    v6 += "-A " + chain + " -p udp --dport 443 -j REJECT --reject-with icmp6-port-unreachable\n";
+    const std::string jump = " OUTPUT -m owner --uid-owner " + std::to_string(uid) + " -j " + chain + " 2>/dev/null";
+    return "v4=ok; v6=ok\n"
+           "/system/bin/iptables-restore -w --noflush 2>/dev/null <<E || v4=failed\n"
+           "*nat\n:" + chain + " - [0:0]\n" + v4 + "COMMIT\nE\n"
+           "/system/bin/iptables -w -t nat -C" + jump + " || /system/bin/iptables -w -t nat -I" + jump + " || v4=failed\n"
+           "/system/bin/ip6tables-restore -w --noflush 2>/dev/null <<E || v6=failed\n"
+           "*filter\n:" + chain + " - [0:0]\n" + v6 + "COMMIT\nE\n"
+           "/system/bin/ip6tables -w -C" + jump + " || /system/bin/ip6tables -w -I" + jump + " || v6=failed\n"
+           "echo v4=$v4 v6=$v6\n";
 }
 
 std::string redirect_remove_script(uid_t uid) {
@@ -318,10 +313,13 @@ std::string redirect_remove_script(uid_t uid) {
 // Brings the rules for `uid` in line with the config (`dest` empty → none) and returns the state
 // for the log. Called for every launch, so the common case, nothing configured and nothing
 // installed, must cost a map lookup and no process.
-std::string sync_redirect(uid_t uid, const std::string& dest) {
+std::string sync_redirect(uid_t uid, const std::string& dest, const std::vector<uint16_t>& extra_ports) {
     pthread_mutex_lock(&g_redirect_lock);
     const auto it = g_redirects.find(uid);
-    std::string state = dest.empty() ? "off" : dest;
+    // What is installed, as the log shows it: "ip:port", or "ip:port+8443,9443" with extra ports.
+    std::string spec = dest;
+    for (size_t i = 0; !dest.empty() && i < extra_ports.size(); i++) spec += (i ? "," : "+") + std::to_string(extra_ports[i]);
+    std::string state = dest.empty() ? "off" : spec;
     if (dest.empty()) {
         if (it != g_redirects.end()) {
             run_script(redirect_remove_script(uid));
@@ -330,13 +328,13 @@ std::string sync_redirect(uid_t uid, const std::string& dest) {
         }
     } else if (uid % AID_USER_OFFSET < AID_APP_START || uid % AID_USER_OFFSET > AID_APP_END) {
         state = "skipped(not an app uid)";
-    } else if (it == g_redirects.end() || it->second != dest) {
-        const std::string out = run_script(redirect_install_script(uid, dest));
+    } else if (it == g_redirects.end() || it->second != spec) {
+        const std::string out = run_script(redirect_install_script(uid, dest, extra_ports));
         if (out.find("v4=ok") == std::string::npos) {
             state = "failed";
             note("redirect: installing %s for uid %u failed (%s)", dest.c_str(), uid, out.empty() ? "no answer from sh" : "iptables");
         } else {
-            g_redirects[uid] = dest;
+            g_redirects[uid] = spec;
             if (out.find("v6=ok") == std::string::npos) {
                 state += "(ipv6 not blocked)";
                 note("redirect: uid %u to %s, but the IPv6 block failed; IPv6 traffic bypasses the proxy", uid, dest.c_str());
@@ -374,7 +372,9 @@ void companion_main(int client) {
     if (d.target && !installed_in_data(req.package)) d.flags |= FLAG_SYSTEM_APP;
     // Before the reply: the app must not open its first connection ahead of the rule.
     const auto rule = cfg.packages.find(req.package);
-    const std::string redirect = sync_redirect(req.uid, rule == cfg.packages.end() ? "" : rule->second.redirect);
+    static const config::PackageRule no_rule;
+    const config::PackageRule& pkg = rule == cfg.packages.end() ? no_rule : rule->second;
+    const std::string redirect = sync_redirect(req.uid, pkg.redirect, pkg.redirect_ports);
 
     const bool ok = write_all(client, &d, sizeof(d));
     if (!ok || !d.target) {

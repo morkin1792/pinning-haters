@@ -39,6 +39,9 @@ required; `ANDROID_NDK_HOME` adds the native helpers, and `OPENSSL_DIR` (an Open
 configured with `./Configure android-arm64 no-shared` and built with `make build_libs`) adds
 `libtestossl.so` for the `static_openssl` check.
 
+`MINIFY=1 ./build_manual.sh` runs R8 over the libraries (`minify.pro`), so OkHttp's classes lose
+their names as in a release build; `okhttp_pinner` must still PASS, through the string anchor.
+
 Target `dev.pinninghaters.testapp` in `/data/adb/pinning_haters/config.json`, enable logging, run
 the checks, then compare the on-screen verdicts (also in `adb logcat -s pinning-haters-test`) with
 the coverage lines in the log file.

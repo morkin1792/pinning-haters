@@ -1404,3 +1404,27 @@ import slots of the calling library, the edge the bundled-TLS rows already use. 
 
 Verified on the K20: `dynamic_openssl` (OpenSSL 3.4.1 shared, SPKI pins over
 `SSL_get_peer_cert_chain`, both leaf getters) FAILs with `real_chain: false`, PASSes with `true`.
+
+### Minified OkHttp is found by its failure message (2026-12-18)
+
+OkHttp ships no rule that keeps its class names, so a release build with R8 renames
+`okhttp3.CertificatePinner` and every named row reports `present=no`. `real_chain` covers that case
+when the real chain can be fetched; it cannot be for hosts the phone does not reach directly. The
+string anchor (`AnchorTarget`) is the name-independent fallback: same DEX-patch primitive, no new
+exposure. Two rules: the string must be specific to the check, and a shape test (returns void, first
+parameter type) must separate the check from anything that merely mentions the message. Instruction
+boundaries are honoured with `insn_units`; scanning raw code units could take an operand for an
+opcode and patch an unrelated method.
+
+`patch_dex` only makes a DEX writable when something in it is a target. That test used to look for
+named classes alone, so the first device run skipped the minified DEX entirely while the host test,
+which calls the patcher directly, passed. The pre-check now also asks `anchor_present`. A new way of
+finding targets needs its own line in that pre-check. Verified on the K20 with the minified test
+app: `okhttp_pinner present=yes reachable=yes applied=1/1`, bogus pin accepted.
+
+### `redirect_ports` instead of a port in the key (2026-12-18)
+
+The redirect's port list was fixed at 80 and 443. APIs on other ports get `redirect_ports`, a list
+next to `redirect`, validated as integers in the parser (the values reach a root shell script). The
+installed state is compared as `ip:port+ports`, so changing the list refills the chain at the next
+launch. UDP is still only blocked on 443.

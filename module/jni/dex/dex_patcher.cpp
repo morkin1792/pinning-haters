@@ -33,7 +33,89 @@ Template template_for(ReplacementKind kind) {
     return {{RETURN_VOID_UNIT, 0}, 1, 0};
 }
 
+// Does the proto return void and take `first_param` first?
+bool anchor_shape(const View& v, uint32_t proto_idx, const char* first_param) {
+    if (proto_idx >= v.hdr->proto_ids_size) return false;
+    const auto* protos = v.at<ProtoId>(v.hdr->proto_ids_off, v.hdr->proto_ids_size);
+    if (!protos || protos[proto_idx].parameters_off == 0) return false;
+    const char* ret = v.type_descriptor(protos[proto_idx].return_type_idx);
+    if (!ret || strcmp(ret, "V") != 0) return false;
+    const auto* list = v.at<TypeList>(protos[proto_idx].parameters_off);
+    if (!list || list->size == 0) return false;
+    const auto* types = v.at<uint16_t>(protos[proto_idx].parameters_off + sizeof(TypeList), list->size);
+    const char* first = types ? v.type_descriptor(types[0]) : nullptr;
+    return first && strcmp(first, first_param) == 0;
+}
+
+// Does the method load a string whose index is in [lo, hi)? Walks whole instructions, so an operand
+// that happens to look like const-string is never taken for one.
+bool loads_string_in(const CodeItem* code, size_t bytes_available, uint32_t lo, uint32_t hi) {
+    if (bytes_available < sizeof(CodeItem)) return false;
+    const size_t units = code->insns_size;
+    if (units > (bytes_available - sizeof(CodeItem)) / sizeof(uint16_t)) return false;
+    const uint16_t* insns = insns_of(code);
+    for (size_t i = 0; i < units;) {
+        const size_t n = insn_units(insns + i, units - i);
+        if (n == 0 || n > units - i) return false;
+        const uint8_t op = insns[i] & 0xff;
+        uint32_t idx = UINT32_MAX;
+        if (op == OPCODE_CONST_STRING && n == 2) idx = insns[i + 1];
+        else if (op == OPCODE_CONST_STRING_JUMBO && n == 3) idx = insns[i + 1] | (uint32_t{insns[i + 2]} << 16);
+        if (idx >= lo && idx < hi) return true;
+        i += n;
+    }
+    return false;
+}
+
 }  // namespace
+
+namespace {
+// [lo, end) of the string ids that start with `prefix`. string_ids are sorted, so the strings sharing
+// an ASCII prefix are one contiguous run; an empty range is the usual answer, after one binary search.
+bool prefix_range(const View& v, const char* prefix, uint32_t* lo_out, uint32_t* end_out) {
+    const size_t plen = strlen(prefix);
+    uint32_t lo = 0, hi = v.hdr->string_ids_size;
+    while (lo < hi) {
+        const uint32_t mid = lo + (hi - lo) / 2;
+        const char* s = v.string_data(mid);
+        if (!s) return false;
+        if (strncmp(s, prefix, plen) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    uint32_t end = lo;
+    for (const char* s; end < v.hdr->string_ids_size && (s = v.string_data(end)) && strncmp(s, prefix, plen) == 0;) end++;
+    *lo_out = lo;
+    *end_out = end;
+    return end > lo;
+}
+}  // namespace
+
+bool anchor_present(const View& v, const AnchorTarget& target) {
+    uint32_t lo, end;
+    return prefix_range(v, target.string_prefix, &lo, &end);
+}
+
+int patch_anchored(const View& v, const AnchorTarget& target) {
+    if (target.replacement != ReplacementKind::RETURN_VOID) return 0;
+    uint32_t lo, end;
+    if (!prefix_range(v, target.string_prefix, &lo, &end)) return 0;
+
+    const auto* defs = v.at<ClassDef>(v.hdr->class_defs_off, v.hdr->class_defs_size);
+    if (!defs) return 0;
+    int patched = 0;
+    for (uint32_t c = 0; c < v.hdr->class_defs_size; c++) {
+        for_each_method(v, defs[c], [&](const EncodedMethod& m) {
+            if (m.code_off == 0 || (m.access_flags & (ACC_NATIVE | ACC_ABSTRACT))) return true;
+            const MethodId* id = v.method_id(m.method_idx);
+            auto* code = const_cast<CodeItem*>(v.at<CodeItem>(m.code_off));
+            if (!id || !code || !anchor_shape(v, id->proto_idx, target.first_param)) return true;
+            if (!loads_string_in(code, v.available_from(m.code_off), lo, end)) return true;
+            if (patch_code_item(code, v.available_from(m.code_off), target.replacement) == PatchResult::OK) patched++;
+            return true;
+        });
+    }
+    return patched;
+}
 
 const char* patch_result_name(PatchResult r) {
     switch (r) {

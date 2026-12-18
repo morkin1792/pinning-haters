@@ -3,7 +3,8 @@
 # Builds and signs app-debug.apk without Gradle: aapt2 + javac + d8 + zipalign + apksigner.
 # Needs: javac, keytool, $BUILD_TOOLS (a build-tools dir with aapt2/d8/zipalign/apksigner),
 # $ANDROID_JAR (platforms/android-34/android.jar), and the three runtime jars in $JARS_DIR
-# (okhttp-4.12.0.jar, okio-jvm-3.6.0.jar, kotlin-stdlib-1.8.21.jar).
+# (okhttp-4.12.0.jar, okio-jvm-3.6.0.jar, kotlin-stdlib-1.8.21.jar). MINIFY=1 runs R8 over the
+# libraries (minify.pro) so their class names are gone, as in a release build.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 : "${BUILD_TOOLS:?set BUILD_TOOLS}" "${ANDROID_JAR:?set ANDROID_JAR}" "${JARS_DIR:?set JARS_DIR}"
@@ -25,8 +26,15 @@ JAVA
 cp="$ANDROID_JAR:$JARS_DIR/okhttp-4.12.0.jar:$JARS_DIR/okio-jvm-3.6.0.jar:$JARS_DIR/kotlin-stdlib-1.8.21.jar"
 find "$src/java" "$out/gen" -name '*.java' -print0 | xargs -0 javac --release 17 -g -nowarn -cp "$cp" -d "$out/classes"
 mapfile -d '' classes < <(find "$out/classes" -name '*.class' -print0)
-"$BUILD_TOOLS/d8" --release --min-api 30 --lib "$ANDROID_JAR" --output "$out" "${classes[@]}" \
-    "$JARS_DIR/okhttp-4.12.0.jar" "$JARS_DIR/okio-jvm-3.6.0.jar" "$JARS_DIR/kotlin-stdlib-1.8.21.jar"
+jars=("$JARS_DIR/okhttp-4.12.0.jar" "$JARS_DIR/okio-jvm-3.6.0.jar" "$JARS_DIR/kotlin-stdlib-1.8.21.jar")
+if [ -n "${MINIFY:-}" ]; then
+    # A minified build: okhttp3.CertificatePinner loses its name, which is what the string-anchored
+    # pinner target exists for. R8 ships inside build-tools' d8.jar.
+    java -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.R8 --release --min-api 30 --lib "$ANDROID_JAR" \
+        --pg-conf "$here/minify.pro" --output "$out" "${classes[@]}" "${jars[@]}"
+else
+    "$BUILD_TOOLS/d8" --release --min-api 30 --lib "$ANDROID_JAR" --output "$out" "${classes[@]}" "${jars[@]}"
+fi
 
 # JNI helper for the executable-bytes check (needs the NDK; the APK still builds without it).
 ndk=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}

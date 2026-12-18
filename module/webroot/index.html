@@ -95,6 +95,24 @@ try {
   <form method="dialog"><button>Close</button></form>
 </dialog>
 
+<dialog id="realchain-info">
+  <h2>Real certificate chain</h2>
+  <p>For apps that still refuse the proxy after pinning is off: code that compares the server's
+  certificate by hand after connecting, in Java, in Dart (Flutter) or in native code over a bundled
+  OpenSSL. No library hook reaches such a check.</p>
+  <dl>
+    <dt>What it does</dt>
+    <dd>The app is handed the certificates the real server presents, while its traffic still goes
+    to your proxy. Its own checks then pass on their own.</dd>
+    <dt>What it costs</dt>
+    <dd>The phone makes one extra connection of its own to each server, about once an hour, to read
+    its certificates. A server the phone cannot reach directly keeps showing the proxy's.</dd>
+    <dt>Not covered</dt>
+    <dd>WebView and Cronet, and TLS built into the app's own library.</dd>
+  </dl>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+
 <dialog id="redirect-info">
   <h2>Proxy redirect</h2>
   <p>Leave it empty for apps that honour the system proxy. Flutter and most native code ignore that

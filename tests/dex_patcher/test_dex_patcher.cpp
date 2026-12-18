@@ -246,6 +246,42 @@ int main(int argc, char** argv) {
         CHECK(patch_target(v, bad) == PatchResult::NO_CALLEE);
     }
 
+    // 1e. String anchors. The named rows above already patched every okhttp pinner in the fixture,
+    //     so the anchor finds exactly the minified stand-in a.b.a(String, List) and leaves the two
+    //     decoys that carry the same string in other shapes (a value-returning method, a void one
+    //     whose first parameter is an int).
+    {
+        CHECK(kAnchorTargetCount == 1);
+        const JavaTarget a{"La/b;", "a", "(Ljava/lang/String;Ljava/util/List;)V", ReplacementKind::RETURN_VOID, Tier::MAX,
+                           SurfaceId::OKHTTP_PINNER, "test"};
+        const JavaTarget b{"La/b;", "b", "(Ljava/lang/String;)Ljava/lang/String;", ReplacementKind::RETURN_VOID, Tier::MAX,
+                           SurfaceId::OKHTTP_PINNER, "test"};
+        const JavaTarget c{"La/b;", "c", "(I)V", ReplacementKind::RETURN_VOID, Tier::MAX, SurfaceId::OKHTTP_PINNER, "test"};
+        const CodeItem* a_code = find_code(v, a);
+        const CodeItem* b_code = find_code(v, b);
+        const CodeItem* c_code = find_code(v, c);
+        CHECK(a_code && b_code && c_code);
+        CHECK(insns_of(a_code)[0] != RETURN_VOID_UNIT);
+        const std::vector<uint16_t> b_before(insns_of(b_code), insns_of(b_code) + b_code->insns_size);
+        const std::vector<uint16_t> c_before(insns_of(c_code), insns_of(c_code) + c_code->insns_size);
+        CHECK(patch_anchored(v, kAnchorTargets[0]) == 1);
+        CHECK(insns_of(a_code)[0] == RETURN_VOID_UNIT);
+        for (size_t u = 1; u < a_code->insns_size; u++) CHECK(insns_of(a_code)[u] == OP_NOP);
+        CHECK(memcmp(insns_of(b_code), b_before.data(), b_before.size() * sizeof(uint16_t)) == 0);
+        CHECK(memcmp(insns_of(c_code), c_before.data(), c_before.size() * sizeof(uint16_t)) == 0);
+        CHECK(patch_anchored(v, kAnchorTargets[0]) == 0);  // nothing left that loads the string in that shape
+        // On the untouched DEX the anchor alone reaches the named pinners too: okhttp3's two
+        // message-carrying overloads, OkHttp 2's, and the stand-in.
+        std::vector<uint8_t> copy = original;
+        View vc;
+        CHECK(open(copy.data(), copy.size(), &vc));
+        CHECK(patch_anchored(vc, kAnchorTargets[0]) == 4);
+        const AnchorTarget none{"No such message anywhere", "Ljava/lang/String;", ReplacementKind::RETURN_VOID, Tier::MAX,
+                                SurfaceId::OKHTTP_PINNER, "test"};
+        CHECK(patch_anchored(vc, none) == 0);
+        CHECK(anchor_present(vc, kAnchorTargets[0]) && !anchor_present(vc, none));
+    }
+
     // 2. Bytes: return-void first, nop to insns_size, header fields untouched.
     View vo;
     CHECK(open(original.data(), original.size(), &vo));

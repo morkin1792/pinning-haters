@@ -8,6 +8,8 @@
 // see <https://www.gnu.org/licenses/> for details.
 #include "config.h"
 
+#include <algorithm>
+
 #include <arpa/inet.h>
 
 #include <fstream>
@@ -94,6 +96,20 @@ bool parse(const std::string& text, Config* out) {
                 if (const json* p = field(rule, "redirect")) {
                     if (!p->is_string() || !parse_redirect(p->get<std::string>(), &r.redirect))
                         out->error += "'packages." + name + ".redirect' must be \"<ipv4>:<port>\"; ";
+                }
+                if (const json* ports = field(rule, "redirect_ports")) {
+                    bool ok = ports->is_array() && ports->size() <= 16;
+                    for (size_t i = 0; ok && i < ports->size(); i++) {
+                        const json& p = (*ports)[i];
+                        ok = p.is_number_integer() && p.get<long long>() >= 1 && p.get<long long>() <= 65535;
+                        const uint16_t port = ok ? static_cast<uint16_t>(p.get<long long>()) : 0;
+                        const bool repeat = std::find(r.redirect_ports.begin(), r.redirect_ports.end(), port) != r.redirect_ports.end();
+                        if (ok && port != 80 && port != 443 && !repeat) r.redirect_ports.push_back(port);
+                    }
+                    if (!ok) {
+                        r.redirect_ports.clear();
+                        out->error += "'packages." + name + ".redirect_ports' must be up to 16 port numbers; ";
+                    }
                 }
                 if (const json* c = field(rule, "real_chain")) {
                     if (!c->is_boolean()) out->error += "'packages." + name + ".real_chain' must be true|false; ";
