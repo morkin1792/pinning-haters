@@ -96,6 +96,10 @@ int main(int argc, char** argv) {
     config::decide(cfg, "c.d", &rc);
     CHECK(rc.target && !(rc.flags & FLAG_REAL_CHAIN));
     CHECK(!config::parse(R"({"packages":{"a.b":{"real_chain":"yes"}}})", &cfg));
+    CHECK(config::parse(R"({"packages":{"a.b":{"export_client_cert":true}}})", &cfg));
+    config::decide(cfg, "a.b", &rc);
+    CHECK((rc.flags & FLAG_CLIENT_CERT) && !(rc.flags & FLAG_REAL_CHAIN));
+    CHECK(!config::parse(R"({"packages":{"a.b":{"export_client_cert":1}}})", &cfg));
     // Comments are tolerated (people annotate their config).
     CHECK(config::parse("{\n // targets\n \"packages\": {\"z\": {}}\n}", &cfg));
     CHECK(cfg.packages.count("z") == 1);

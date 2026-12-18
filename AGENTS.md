@@ -1428,3 +1428,32 @@ The redirect's port list was fixed at 80 and 443. APIs on other ports get `redir
 next to `redirect`, validated as integers in the parser (the values reach a root shell script). The
 installed state is compared as `ip:port+ports`, so changing the list refills the chain at the next
 launch. UDP is still only blocked on 443.
+
+### Mutual TLS: note it always, export it on request (2026-12-18)
+
+A server that demands a client certificate is the commonest reason an unpinned app still gets
+nothing through a proxy, and nothing in the module said so. conscrypt passes the chain and the key to
+BoringSSL in `SSL_set_chain_and_key`, an import of `libjavacrypto.so`; `EVP_marshal_private_key`
+and the `CBB_*` helpers are imports of the same library, so the wrap needs no symbol lookup.
+
+- The slot is taken only when logging or `export_client_cert` is on. A hook that exists to print a
+  line is not worth a rewritten slot in an app nobody is debugging.
+- A failed marshal (keystore key) leaves entries on the thread's error queue; they are cleared, or
+  conscrypt would report them against a handshake step that went well.
+- The key travels down the request pipe (the app may write a zygote-created pipe) as
+  `MSG_CLIENT_CERT`, and is written by the companion, root-only. It never touches the log.
+- An interception proxy does not ask for a client certificate, so the app never presents it while
+  redirected. The capture is a run with the redirect off. Documented rather than worked around.
+- This is in scope: it is the other half of getting an app's TLS into a proxy. Extracting keys an
+  app only stores is not.
+
+### The matrix tool is the answer to "we will not have this phone later" (2026-12-18)
+
+`tools/device_matrix.py` encodes, per check and per configuration, the verdict that configuration
+must give, and prints the differences. New behaviour gets a check in a fixture app and a row in its
+`EXPECT` table in the same change, so the next phone needs the tool, not the person who wrote the
+feature. `docs/device-matrix.md` keeps the results and the list of things implemented but not yet
+seen working on a device ("pending checks"); add to that list instead of leaving a claim untested.
+A scenario that cannot run is reported as pending, never as a failure: on the day the tool was
+written the test phone's Wi-Fi passed ping and no TCP data, and three of four columns were pending
+for that reason alone.

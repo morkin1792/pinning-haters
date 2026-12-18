@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Runs the fixture apps through every module configuration on one phone and prints the result as a
+Markdown table, each verdict compared with what that configuration should give.
+
+This is the check to run on a phone the module has not seen before (another Android version, another
+root manager): it needs no knowledge of the module, only adb, the module installed and the fixture
+APKs. A cell that differs from the expectation is the finding.
+
+    PH_DEVICE=<adb serial> tools/device_matrix.py [--proxy <ip:port>] [--out results.md]
+        [--testapp tests/test-app/build-manual/app-debug.apk] [--flutterapp <apk>] [--pin <unlock pin>]
+
+Scenarios for the test app (dev.pinninghaters.testapp):
+  untargeted          the package is not in the config; the app talks straight to the servers
+  targeted            in the config, no redirect: every override, real network
+  proxy               + redirect to --proxy: interception, the app sees the proxy's certificates
+  proxy+real_chain    + real_chain: interception, the app sees the real certificates
+The last two need --proxy (an interception proxy that accepts direct TLS: Burp with invisible
+proxying). `untargeted`, `targeted` and `proxy+real_chain` need the phone itself to reach the
+internet, because the app (or the module's own certificate fetch) connects directly; when it cannot,
+they are reported as pending instead of as failures.
+
+The mutual-TLS checks need tests/test-app/mtls/serve.sh running on the phone; without it they SKIP.
+The phone's config.json is restored at the end.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+TESTAPP = "dev.pinninghaters.testapp"
+FLUTTER = "dev.pinninghaters.flutterapp"
+CONFIG = "/data/adb/pinning_haters/config.json"
+P, F, S = "PASS", "FAIL", "SKIP"
+
+# check -> expected verdict per scenario. None: no expectation (depends on the network or the build).
+EXPECT = {
+    #                         untargeted targeted proxy  proxy+real_chain
+    "custom_trustmanager":   (F, P, P, P),
+    "nsc_pins":              (F, P, P, P),
+    "okhttp_pinner":         (F, P, P, P),
+    "okhttp_real_pins":      (P, P, P, P),
+    "untrusted_chain":       (F, P, P, P),
+    "post_handshake_digest": (P, P, F, P),
+    "static_openssl":        (F, P, P, P),
+    "dynamic_openssl":       (None, None, F, P),
+    "cronet_pins":           (F, P, P, P),
+    "client_cert":           (None, None, None, None),
+    "client_cert_keystore":  (None, None, None, None),
+    "webview":               (F, P, P, P),
+    "dart_post_handshake":   (None, None, F, P),
+    "dart_bad_cert_callback": (None, None, P, P),
+}
+SCENARIOS = ["untargeted", "targeted", "proxy", "proxy+real_chain"]
+NEEDS_DIRECT = {"untargeted", "targeted", "proxy+real_chain"}
+NEEDS_PROXY = {"proxy", "proxy+real_chain"}
+
+
+class Phone:
+    def __init__(self, serial):
+        self.serial = serial
+
+    def adb(self, *args, timeout=120):
+        return subprocess.run(["adb", "-s", self.serial, *args], capture_output=True, text=True, timeout=timeout).stdout
+
+    def sh(self, cmd, timeout=120):
+        return self.adb("shell", cmd, timeout=timeout)
+
+    def su(self, cmd, timeout=120):
+        return self.adb("shell", "su -c '" + cmd.replace("'", "'\\''") + "'", timeout=timeout)
+
+    def read_config(self):
+        text = self.su("cat " + CONFIG)
+        return json.loads(text) if text.strip() else {"version": 2, "packages": {}}
+
+    def write_config(self, cfg):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(cfg, f, indent=2)
+        try:
+            self.adb("push", f.name, "/data/local/tmp/ph-matrix.json")
+        finally:
+            os.unlink(f.name)
+        self.su("mkdir -p /data/adb/pinning_haters && cp /data/local/tmp/ph-matrix.json %s && chmod 600 %s && rm /data/local/tmp/ph-matrix.json" % (CONFIG, CONFIG))
+
+    def installed(self, package):
+        return ("package:" + package) in self.sh("pm list packages " + package)
+
+    def direct_internet(self):
+        out = self.sh("printf 'HEAD / HTTP/1.0\\r\\nHost: example.org\\r\\n\\r\\n' | timeout 8 toybox nc -w 7 example.org 80 | head -1", timeout=30)
+        return out.startswith("HTTP/")
+
+    def reaches(self, hostport):
+        host, port = hostport.rsplit(":", 1)
+        return "ok" in self.sh("toybox nc -w 4 %s %s </dev/null >/dev/null 2>&1 && echo ok" % (host, port), timeout=30)
+
+
+def run_testapp(phone, wait=150):
+    phone.sh("logcat -c; cd /; am force-stop %s; am start -n %s/.MainActivity --ez run true >/dev/null 2>&1" % (TESTAPP, TESTAPP))
+    verdicts = {}
+    deadline = time.time() + wait
+    while time.time() < deadline:
+        time.sleep(5)
+        out = phone.sh("logcat -d -s pinning-haters-test:I AndroidRuntime:E")
+        verdicts = dict(re.findall(r"pinning-haters-test: ([a-z_]+) (PASS|FAIL|SKIP)", out))
+        if "webview" in verdicts or "FATAL EXCEPTION" in out:
+            break
+    phone.sh("am force-stop " + TESTAPP)
+    return verdicts
+
+
+def run_flutter(phone, wait=45):
+    phone.sh("logcat -c; cd /; am force-stop %s; am start -n %s/.MainActivity >/dev/null 2>&1" % (FLUTTER, FLUTTER))
+    verdicts = {}
+    deadline = time.time() + wait
+    while time.time() < deadline and len(verdicts) < 2:
+        time.sleep(4)
+        verdicts = dict(re.findall(r"PH_FLUTTER ([a-z_]+) (PASS|FAIL)", phone.sh("logcat -d -s flutter:I")))
+    phone.sh("am force-stop " + FLUTTER)
+    return verdicts
+
+
+def coverage(phone, package):
+    newest = phone.su("ls -t /data/adb/pinning_haters/log/ | grep '^%s-' | head -1" % package).strip()
+    if not newest:
+        return []
+    out = phone.su("grep coverage /data/adb/pinning_haters/log/" + newest)
+    lines = set()
+    for m in re.finditer(r"surface=(\w+) present=yes reachable=(yes|no)(?: applied=([\d/]+))?(?: reason=(\S+))?", out):
+        surface, reach, applied, reason = m.groups()
+        lines.add("%s: %s" % (surface, "applied " + applied if reach == "yes" and applied else "applied" if reach == "yes" else "not reached (%s)" % (reason or "see log")))
+    return sorted(lines)
+
+
+def scenario_config(base, scenario, proxy):
+    cfg = json.loads(json.dumps(base))
+    cfg.setdefault("packages", {})
+    cfg.setdefault("log", {})["enabled"] = True
+    for package in (TESTAPP, FLUTTER):
+        cfg["packages"].pop(package, None)
+        if scenario == "untargeted":
+            continue
+        rule = {}
+        if scenario in NEEDS_PROXY:
+            rule["redirect"] = proxy
+        if scenario == "proxy+real_chain":
+            rule["real_chain"] = True
+        cfg["packages"][package] = rule
+    return cfg
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--proxy")
+    ap.add_argument("--out")
+    ap.add_argument("--testapp")
+    ap.add_argument("--flutterapp")
+    ap.add_argument("--pin")
+    args = ap.parse_args()
+    serial = os.environ.get("PH_DEVICE")
+    if not serial:
+        sys.exit("set PH_DEVICE to the adb serial")
+    phone = Phone(serial)
+    if "device" not in phone.adb("get-state"):
+        sys.exit("adb does not see %s as an authorised device" % serial)
+
+    phone.sh("svc power stayon true; input keyevent KEYCODE_WAKEUP; sleep 1; input keyevent 82" + ("; input text %s; input keyevent 66" % args.pin if args.pin else ""))
+    for apk in (args.testapp, args.flutterapp):
+        if apk:
+            phone.adb("install", "-r", apk, timeout=300)
+    model = phone.sh("getprop ro.product.model").strip()
+    release = phone.sh("getprop ro.build.version.release").strip()
+    api = phone.sh("getprop ro.build.version.sdk").strip()
+    version = phone.su("sed -n s/^version=//p /data/adb/modules/pinning_haters/module.prop").strip() or "module not installed"
+    have_test, have_flutter = phone.installed(TESTAPP), phone.installed(FLUTTER)
+    direct = phone.direct_internet()
+    proxy_ok = bool(args.proxy) and phone.reaches(args.proxy)
+
+    original = phone.read_config()
+    results, cover, skipped = {}, {}, {}
+    try:
+        for scenario in SCENARIOS:
+            if scenario in NEEDS_PROXY and not proxy_ok:
+                skipped[scenario] = "no --proxy given" if not args.proxy else "the phone cannot reach %s" % args.proxy
+                continue
+            if scenario in NEEDS_DIRECT and not direct:
+                skipped[scenario] = "the phone has no direct internet access"
+                continue
+            phone.write_config(scenario_config(original, scenario, args.proxy))
+            verdicts = {}
+            if have_test:
+                verdicts.update(run_testapp(phone))
+                if scenario != "untargeted":
+                    cover[scenario] = coverage(phone, TESTAPP)
+            if have_flutter:
+                verdicts.update(run_flutter(phone))
+                if scenario != "untargeted":
+                    cover[scenario] = sorted(set(cover.get(scenario, []) + coverage(phone, FLUTTER)))
+            results[scenario] = verdicts
+    finally:
+        phone.write_config(original)
+        phone.sh("svc power stayon false")
+
+    out = ["## %s, Android %s (API %s), module %s" % (model, release, api, version), ""]
+    out.append("Direct internet from the phone: %s. Proxy: %s." % ("yes" if direct else "**no**", (args.proxy + (" reachable" if proxy_ok else " **not reachable**")) if args.proxy else "none given"))
+    if not have_test:
+        out.append("The test app is not installed (--testapp).")
+    if not have_flutter:
+        out.append("The Flutter fixture is not installed (--flutterapp); its two checks are missing below.")
+    out += ["", "| check | " + " | ".join(SCENARIOS) + " |", "|---|" + "---|" * len(SCENARIOS)]
+    mismatches = 0
+    for check, expected in EXPECT.items():
+        if not any(check in results.get(s, {}) for s in SCENARIOS):
+            continue
+        cells = []
+        for i, scenario in enumerate(SCENARIOS):
+            if scenario in skipped:
+                cells.append("pending")
+                continue
+            got = results[scenario].get(check, "no verdict")
+            want = expected[i]
+            if want is None or got == want or got == S:
+                cells.append(got)
+            else:
+                cells.append("**%s** (expected %s)" % (got, want))
+                mismatches += 1
+        out.append("| `%s` | %s |" % (check, " | ".join(cells)))
+    out.append("")
+    for scenario, why in skipped.items():
+        out.append("- `%s` is pending: %s." % (scenario, why))
+    out.append("- %d cell(s) differ from the expectation." % mismatches if mismatches else "- Every cell that ran matches the expectation.")
+    for scenario, lines in cover.items():
+        out += ["", "Surfaces in `%s`: %s." % (scenario, "; ".join(lines) if lines else "no log (is logging on?)")]
+    text = "\n".join(out) + "\n"
+    print(text)
+    if args.out:
+        with open(args.out, "a") as f:
+            f.write(text + "\n")
+    sys.exit(1 if mismatches else 0)
+
+
+if __name__ == "__main__":
+    main()

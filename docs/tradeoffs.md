@@ -1,0 +1,34 @@
+# What each feature gives you, and what it costs
+
+Plain-language version of the design documents. One row per thing you can turn on. "Traces in the
+app" means what a suspicious app could find if it went looking; none of it is visible to an app that
+does not look.
+
+## Always on for an app you target
+
+| Feature | What you get | What it costs |
+|---|---|---|
+| Trust override (`platform_tls`) | The app accepts your proxy's certificate wherever it uses Android's built-in TLS. Covers most Java and Kotlin apps, React Native, Xamarin and .NET. | One pointer changed in a system library inside the app. The app's own certificate check still runs and still says "no"; only the answer is discarded. An app that compares its own "no" with the fact that the connection worked could notice. |
+| Library patches (`okhttp_pinner`, `certificate_transparency`, `chromium`, `cronet_pins`, `pin_reporting`, `vendor_pinner`) | Pinning that libraries do after the connection is up stops firing: OkHttp, Cronet, WebView, TrustKit's reporting, a few vendor SDKs. | A handful of methods in the app's code are replaced in memory. The app starts slower, because its pre-compiled code is thrown away at each launch. An app that hashes its own code in memory would see a difference; almost none do. |
+| Bundled TLS (`bundled_tls`, `flutter`, `static_boringssl`, `static_openssl`) | Flutter apps and apps that ship their own OpenSSL or BoringSSL accept the proxy too. | One pointer changed in the app's own library per TLS stack. App libraries are the first place a protection SDK checks. |
+
+## Off until you turn it on, per app
+
+| Feature | What you get | What it costs |
+|---|---|---|
+| Proxy redirect (`redirect`) | The app's web traffic goes to your proxy even if the app ignores the phone's proxy setting. No VPN and no phone-wide proxy to forget about later. | If the proxy is off, the app has no internet. Everything the app sends on those ports reaches the proxy, including SDK traffic you may not want to touch. Non-web protocols on those ports break. |
+| Extra ports (`redirect_ports`) | The same for an API that is not on port 80 or 443. | The same, for those ports. |
+| Real chain (`real_chain`) | Pinning the app wrote by hand passes, in Java, in Flutter's Dart and in native code over a bundled OpenSSL. This is the option for "pinning is off and it still refuses". The app's own check now says "yes" by itself, which also removes the trace described in the first row. | The phone opens one extra connection of its own to each server (about once an hour per server) to read its real certificates. That connection does not go through your proxy: the server sees the phone's own address. A server the phone cannot reach directly gets no real chain. The first connection to each server waits for that fetch. |
+| Client certificate (`export_client_cert`) | For servers that demand a certificate from the app (mutual TLS): the app's certificate and private key are saved so you can load them into your proxy. | A private key is written to a root-only folder on the phone. It only works when the key is ordinary app data; a key kept in the phone's secure hardware cannot be copied by anything. |
+| Logs (`log.enabled`) | A per-launch report of what was found and what was patched, and the reason when something was not. | One extra file handle inside the app while it runs, and files on the phone (root-only). |
+| Relaxed host names (`relax_hostname_verification`) | A proxy certificate with the wrong name is accepted. | Rarely needed. Two more patched methods. |
+
+## What no option here does
+
+| Situation | Why | What to do |
+|---|---|---|
+| A login that opens in the browser | That traffic belongs to the browser, not the app. | Target the browser too. The settings page says so when the app can open web pages. |
+| The app quits or shows "rooted device" before any traffic | That is root or tamper detection, not pinning. | A separate module (rootcheck-haters). |
+| The server answers the app but not the proxy, with pinning off | Either the server wants a client certificate (the log says so), or it recognises the proxy by how it talks TLS. | Export the client certificate; for the second case change the proxy's TLS settings. |
+| The body is unreadable although TLS is open | The app encrypts its payload itself. | That is a different problem (payload encryption), not pinning. |
+| Unity, Go or Rust networking, or TLS built into the app's own library | Their certificate code is inside the app's machine code; reaching it means changing that code, which is the loud kind of hook this module avoids by default. | Not supported yet. The log names the stack when it sees one. |

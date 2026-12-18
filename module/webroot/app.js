@@ -29,6 +29,8 @@ let cfg = normalize({});
 let apps = new Map();        // package -> { label, version }
 const expanded = new Set();  // targeted apps whose settings are open; survives re-renders
 let logLines = [];
+let browser = null;          // package that opens web links, or null when the phone asks each time
+const opensWeb = new Map();  // package -> does it ship the Custom Tabs client (web logins in the browser)
 
 // ---- shell bridge --------------------------------------------------------------------------
 
@@ -189,6 +191,30 @@ function appRow(pkg) {
   return [img, meta];
 }
 
+// A login that an app opens in the browser (a Custom Tab) is the browser's traffic, not the app's:
+// it is intercepted only when the browser is targeted as well. Two cheap questions answer whether
+// to say so: which package opens web links, and does this app carry the Custom Tabs client.
+async function loadBrowser() {
+  try {
+    const out = await exec('cmd package resolve-activity --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d https://example.com');
+    const m = out.trim().split('\n').pop().match(/^([A-Za-z0-9_.]+)\//);
+    browser = m && m[1] !== 'android' ? m[1] : null;
+  } catch (_) { browser = null; }
+}
+
+async function appOpensWeb(pkg) {
+  if (opensWeb.has(pkg)) return opensWeb.get(pkg);
+  let yes = false;
+  if (/^[A-Za-z0-9_.]+$/.test(pkg)) {
+    try {
+      const out = await exec(`p=$(pm path ${pkg} | head -1 | cut -d: -f2); unzip -p "$p" 'classes*.dex' 2>/dev/null | grep -a -c -m1 customtabs/CustomTabsIntent`);
+      yes = parseInt(out, 10) > 0;
+    } catch (_) { /* grep found nothing, or the APK is unreadable */ }
+  }
+  opensWeb.set(pkg, yes);
+  return yes;
+}
+
 function validRedirect(v) {
   const m = v.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/);
   return !!m && m.slice(1, 5).every((o) => +o <= 255) && +m[5] >= 1 && +m[5] <= 65535;
@@ -287,12 +313,41 @@ function renderTargets() {
     rm.setAttribute('aria-label', 'Remove ' + name);
     rm.onclick = () => { delete cfg.packages[name]; expanded.delete(name); markDirty(); renderTargets(); renderResults(); };
 
+    // Optional: save the client certificate and key the app presents (servers that demand one).
+    const cc = el('input');
+    cc.type = 'checkbox';
+    cc.checked = rule.export_client_cert === true;
+    cc.onchange = () => { if (cc.checked) rule.export_client_cert = true; else delete rule.export_client_cert; markDirty(); };
+    const ccLabel = el('label', 'check');
+    ccLabel.append(cc, " Save the app's client certificate and key");
+    const ccCap = el('span', 'cap', 'Client certificate');
+    ccCap.append(infoButton('clientcert-info', 'About client certificates'));
+
+    const flow = el('p', 'hint');
+    flow.hidden = true;
+    appOpensWeb(name).then((yes) => {
+      if (!yes || name === browser || (browser && cfg.packages[browser])) return;
+      const where = browser ? (apps.get(browser) || {}).label || browser : null;
+      flow.textContent = where
+        ? `Web logins from this app open in ${where}, which is not targeted, so they will not be intercepted. `
+        : 'This app can open web logins in a browser. Target that browser too, or they will not be intercepted. ';
+      if (browser) {
+        const add = el('button', 'link', 'Target ' + where);
+        add.type = 'button';
+        add.onclick = () => { cfg.packages[browser] = rule.redirect ? { redirect: rule.redirect } : {}; markDirty(); renderTargets(); renderResults(); };
+        flow.append(add);
+      }
+      flow.hidden = false;
+    });
+
     const body = el('div', 'body');
     body.append(
       field(tierCap, sel),
       field(redirectCap, rd, 'The proxy must accept direct HTTP and TLS. Burp: enable "Support invisible proxying" on the listener.'),
       field(el('span', 'cap', 'Extra redirect ports'), ports, 'Ports 80 and 443 are always redirected. Add others only for HTTP or TLS traffic.'),
       field(rcCap, rcLabel),
+      field(ccCap, ccLabel),
+      flow,
       rm);
     const d = el('details', 'app');
     d.open = expanded.has(name);
@@ -500,7 +555,7 @@ function init() {
   $('log-filter').oninput = renderLog;
   $('save').onclick = saveConfig;
   exec(`sed -n 's/^version=//p' ${MOD}/module.prop`).then((v) => { $('version').textContent = v.trim(); }, () => {});
-  loadConfig().then(loadApps);
+  loadBrowser().then(loadConfig).then(loadApps);
 }
 
 init();

@@ -381,7 +381,7 @@ void companion_main(int client) {
         close(client);
         return;
     }
-    if (d.flags & FLAG_REAL_CHAIN) {
+    if (d.flags & (FLAG_REAL_CHAIN | FLAG_CLIENT_CERT)) {
         // The request pipe's read end, sent right after the Decision (module.cpp). Replies are written
         // into the process on the other end of this socket, so its pid comes from the kernel.
         int request = -1;
@@ -391,7 +391,7 @@ void companion_main(int client) {
         if (getsockopt(client, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) == 0 && cred.pid > 0 &&
             poll(&cfd, 1, 3000) > 0)
             request = recv_fd(client);
-        if (request >= 0) chain::serve(request, cred.pid, req.uid);
+        if (request >= 0) chain::serve(request, cred.pid, req.uid, safe_package_name(req.package) ? req.package : "unknown");
         else note("real_chain channel from %s not established (errno=%d)", req.package, errno);
     }
     if (!(d.flags & FLAG_LOG_ENABLED)) {

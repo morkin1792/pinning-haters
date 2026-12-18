@@ -33,6 +33,7 @@ const char* surface_name(SurfaceId id) {
         case SurfaceId::PIN_REPORTING: return "pin_reporting";
         case SurfaceId::CRONET_PINS: return "cronet_pins";
         case SurfaceId::VENDOR_PINNER: return "vendor_pinner";
+        case SurfaceId::CLIENT_CERT: return "client_cert";
         case SurfaceId::PEER_CHAIN: return "peer_chain";
         case SurfaceId::HOSTNAME_VERIFIER: return "hostname_verifier";
         case SurfaceId::BUNDLED_TLS: return "bundled_tls";
@@ -102,6 +103,7 @@ const char* style_name(HookStyle s) {
 uint8_t surface_bit(SurfaceId s) {
     switch (s) {
         case SurfaceId::PLATFORM_TLS:
+        case SurfaceId::CLIENT_CERT:
         case SurfaceId::PEER_CHAIN: return SURFACE_PLATFORM_TLS;
         case SurfaceId::JAVA_DEX:
         case SurfaceId::OKHTTP_PINNER:
@@ -129,6 +131,10 @@ const char* native_target_blocked(const NativeTarget& t) {
     if (const uint8_t bit = surface_bit(t.surface); bit && !(g_decision.surfaces & bit)) return "surface_disabled";
     if (t.surface == SurfaceId::AOT && !(g_decision.flags & FLAG_STAT_FALLBACK)) return "aot.stat_hook_fallback=false";
     if (t.surface == SurfaceId::PEER_CHAIN && !(g_decision.flags & FLAG_REAL_CHAIN)) return "real_chain=false";
+    // The slot is only taken when it has a use: an export was asked for, or the user is reading logs
+    // and should be told that the server wants a client certificate.
+    if (t.surface == SurfaceId::CLIENT_CERT && !(g_decision.flags & (FLAG_CLIENT_CERT | FLAG_LOG_ENABLED)))
+        return "export_client_cert=false";
     return nullptr;
 }
 
@@ -307,6 +313,7 @@ void report_native(const NativeTarget& t, int hooked, bool present, const char* 
     // The bundled-TLS getter rows only say "a libssl.so is here"; with real_chain off the conscrypt
     // row already names the switch, and five more lines per bundled library would bury it.
     if (t.surface == SurfaceId::PEER_CHAIN && !t.consumer_library && native_target_blocked(t)) return;
+    if (t.surface == SurfaceId::CLIENT_CERT && native_target_blocked(t)) return;  // off and not logging: say nothing
     if (const char* why = native_target_blocked(t))
         log::coverage(t.surface, "present=yes reachable=no reason=%s required_tier=%s current_tier=%s target=%s", why,
                       tier_name(t.min_tier), tier_name(g_decision.tier), t.symbol);
@@ -376,6 +383,7 @@ void evaluate(const got::Library* libs, size_t count, bool seen[SURFACES], const
 }  // namespace
 
 Tier current_tier() { return g_decision.tier; }
+uint8_t decision_flags() { return g_decision.flags; }
 
 const char* java_target_blocked(const JavaTarget& t) {
     if (t.min_tier > g_decision.tier) return "tier";

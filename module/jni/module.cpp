@@ -68,7 +68,7 @@ public:
         target_ = true;
         // real_chain request pipe, same SELinux reasoning as the log pipe below; replies come back
         // into this process's memory (tls/peer_chain.cpp).
-        if (decision_.flags & ph::FLAG_REAL_CHAIN) {
+        if (decision_.flags & (ph::FLAG_REAL_CHAIN | ph::FLAG_CLIENT_CERT)) {
             int rq[2];
             if (pipe2(rq, O_CLOEXEC) == 0) {
                 if (ph::send_fd(fd, rq[0])) {
@@ -112,7 +112,7 @@ public:
         // Re-mapped before the hooks go live: once they are, other threads write this library's data
         // (originals, DEX table), and a write landing between a page's copy and its mremap would be lost.
         if (decision_.flags & ph::FLAG_SELF_REMAP) ph::hide::remap_self();
-        ph::tls::real_chain_init(chain_request_);
+        ph::tls::real_chain_init(chain_request_, decision_.flags & ph::FLAG_REAL_CHAIN);
         ph::hooks::install(decision_);
         // DLCLOSE_MODULE_LIBRARY is never set here: our replacement functions live in this library.
     }

@@ -8,6 +8,7 @@
 // see <https://www.gnu.org/licenses/> for details.
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 // Replacement functions for the TLS edges in targets_native.cpp. SSL/SSL_CTX/X509_STORE_CTX are
@@ -28,8 +29,16 @@ void conscrypt_ctx_set_custom_verify(void* ctx, int mode, custom_verify_cb cb);
 // real_chain (tls/peer_chain.cpp): conscrypt's view of the peer becomes the server's real chain.
 extern void* orig_conscrypt_get0_peer_certificates;
 const void* conscrypt_get0_peer_certificates(const void* ssl);
-// The request pipe kept from preAppSpecialize, or -1 when real_chain is off for this package.
-void real_chain_init(int request_fd);
+// The request pipe kept from preAppSpecialize (-1: none), and whether real_chain itself is on; the
+// pipe also exists for export_client_cert alone.
+void real_chain_init(int request_fd, bool real_chain);
+// export_client_cert (tls/client_cert.cpp): conscrypt hands the client certificate and key to
+// BoringSSL through SSL_set_chain_and_key. The wrap notes it and, when the package opted in, uploads
+// both to the companion.
+extern void* orig_conscrypt_set_chain_and_key;
+int conscrypt_set_chain_and_key(void* ssl, void* const* certs, size_t num_certs, void* pkey, const void* key_method);
+// One message with no reply down the request pipe. false: no channel, or it is gone.
+bool channel_upload(uint16_t kind, const char* host, const uint8_t* blob, size_t blob_len);
 // The chain the real server presents for `host`, as DER, leaf first; nullptr when the companion has
 // none. The first call per host waits for the companion's fetch; the result lives for the process.
 struct RealChain;

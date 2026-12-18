@@ -63,6 +63,11 @@ const NativeTarget kNativeTargets[] = {
     {"libssl.so", "SSL_CTX_set_custom_verify", "libjavacrypto.so", FN(tls::conscrypt_ctx_set_custom_verify),
      &tls::orig_conscrypt_ctx_set_custom_verify, GOT_IN_CONSUMER, Tier::MAX, SurfaceId::PLATFORM_TLS,
      "conscrypt SSL_CTX-level verify callback (wrapped)"},
+    // Mutual TLS: where conscrypt gives BoringSSL the client certificate and its key. Wrapped to tell
+    // the user a client certificate is in play and, with export_client_cert, to save it for the proxy.
+    {"libssl.so", "SSL_set_chain_and_key", "libjavacrypto.so", FN(tls::conscrypt_set_chain_and_key),
+     &tls::orig_conscrypt_set_chain_and_key, GOT_IN_CONSUMER, Tier::MAX, SurfaceId::CLIENT_CERT,
+     "conscrypt client certificate and key (noted; exported on request)", nullptr, nullptr, true},
     // real_chain (opt-in per package): the peer chain conscrypt reads, for its TrustManager callback
     // and for SSLSession.getPeerCertificates(), is the real server's. See tls/peer_chain.cpp.
     {"libssl.so", "SSL_get0_peer_certificates", "libjavacrypto.so", FN(tls::conscrypt_get0_peer_certificates),

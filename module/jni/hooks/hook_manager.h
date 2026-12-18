@@ -21,6 +21,7 @@ void install(const ipc::Decision& decision);
 void on_library_loaded(const char* path);
 
 Tier current_tier();
+uint8_t decision_flags();  // ipc::FlagBits of this process's Decision
 // nullptr when the target may be patched; otherwise the reason for the coverage line.
 const char* java_target_blocked(const JavaTarget& target);
 const JavaTarget* first_java_target(SurfaceId surface);

@@ -27,7 +27,8 @@ struct PackageRule {
     std::string redirect;  // "a.b.c.d:port", validated and normalised; empty → the app's traffic is left alone
     // Further TCP ports sent to the same listener (80 and 443 always are). Only with `redirect`.
     std::vector<uint16_t> redirect_ports;
-    bool real_chain = false;  // conscrypt sees the server's real chain, fetched by the companion
+    bool real_chain = false;
+    bool export_client_cert = false;  // save the client certificate and key the app presents (mutual TLS)  // conscrypt sees the server's real chain, fetched by the companion
 };
 
 struct Config {

@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/uio.h>
 #include <time.h>
@@ -25,9 +26,11 @@
 
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "companion.h"
+#include "config/config.h"
 #include "ipc.h"
 
 // The companion runs as root outside the app's uid, so the per-package redirect does not apply to
@@ -206,7 +209,54 @@ struct Channel {
     int request;
     pid_t pid;
     uid_t uid;
+    std::string package;
 };
+
+std::string base64(const uint8_t* p, size_t n) {
+    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (size_t i = 0; i < n; i += 3) {
+        const uint32_t v = (p[i] << 16) | (i + 1 < n ? p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
+        out += tbl[v >> 18];
+        out += tbl[(v >> 12) & 63];
+        out += i + 1 < n ? tbl[(v >> 6) & 63] : '=';
+        out += i + 2 < n ? tbl[v & 63] : '=';
+        if ((i / 3 + 1) % 16 == 0) out += '\n';
+    }
+    if (out.empty() || out.back() != '\n') out += '\n';
+    return out;
+}
+
+// export_client_cert: the key and chain the app presented, as one PEM file readable by root only.
+// The name carries the host and a hash of the leaf, so the same certificate is written once.
+void save_client_cert(const std::string& package, const std::string& host, const std::vector<uint8_t>& blob) {
+    std::vector<std::pair<const uint8_t*, uint32_t>> parts;  // key, then certificates
+    for (size_t off = 0; off + 4 <= blob.size();) {
+        uint32_t len;
+        memcpy(&len, blob.data() + off, 4);
+        off += 4;
+        if (len > blob.size() - off) break;
+        parts.emplace_back(blob.data() + off, len);
+        off += len;
+    }
+    if (parts.size() < 2 || parts[0].second == 0 || parts[1].second == 0) return;
+    uint32_t hash = 2166136261u;  // FNV-1a over the leaf: a file name, not a security property
+    for (uint32_t i = 0; i < parts[1].second; i++) hash = (hash ^ parts[1].first[i]) * 16777619u;
+    const std::string dir = std::string(config::DIR) + "/client_certs";
+    mkdir(config::DIR, 0700);
+    mkdir(dir.c_str(), 0700);
+    mkdir((dir + "/" + package).c_str(), 0700);
+    char name[400];
+    snprintf(name, sizeof(name), "%s/%s/%s-%08x.pem", dir.c_str(), package.c_str(), valid_host(host) ? host.c_str() : "unknown", hash);
+    const int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) return;  // already saved, or not writable
+    std::string pem = "-----BEGIN PRIVATE KEY-----\n" + base64(parts[0].first, parts[0].second) + "-----END PRIVATE KEY-----\n";
+    for (size_t i = 1; i < parts.size(); i++)
+        pem += "-----BEGIN CERTIFICATE-----\n" + base64(parts[i].first, parts[i].second) + "-----END CERTIFICATE-----\n";
+    write_all(fd, pem.data(), pem.size());
+    close(fd);
+    note("client certificate of %s for %s saved to %s", package.c_str(), host.c_str(), name);
+}
 
 // The pid came from SO_PEERCRED while the process was still a zygote child; by the first request it
 // runs as the app's uid. A pid that no longer does (the app died and the number was reused) gets
@@ -240,9 +290,16 @@ void* serve_thread(void* arg) {
     ipc::ChainRequest rq;
     // Ends when the app process exits (EOF on the request pipe) or breaks the protocol.
     while (read_all(ch.request, &rq, sizeof(rq))) {
-        if (rq.host_len == 0 || rq.host_len > ipc::CHAIN_HOST_MAX || !rq.reply_addr) break;
+        if (rq.host_len == 0 || rq.host_len > ipc::CHAIN_HOST_MAX || rq.blob_len > ipc::CLIENT_CERT_MAX) break;
         std::string host(rq.host_len, '\0');
         if (!read_all(ch.request, host.data(), rq.host_len)) break;
+        if (rq.kind == ipc::MSG_CLIENT_CERT) {
+            std::vector<uint8_t> blob(rq.blob_len);
+            if (rq.blob_len && !read_all(ch.request, blob.data(), rq.blob_len)) break;
+            save_client_cert(ch.package, host, blob);
+            continue;
+        }
+        if (rq.kind != ipc::MSG_CHAIN || rq.blob_len || !rq.reply_addr) break;
         std::vector<uint8_t> chain = valid_host(host) && rq.port ? chain_for(host, rq.port) : std::vector<uint8_t>{};
         if (!still_the_app(ch.pid, ch.uid)) break;
         // length and body, then the id the app is polling for.
@@ -260,12 +317,12 @@ void* serve_thread(void* arg) {
 
 }  // namespace
 
-void serve(int request_fd, int pid, unsigned uid) {
+void serve(int request_fd, int pid, unsigned uid, const char* package) {
     pthread_t t;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    auto* ch = new Channel{request_fd, static_cast<pid_t>(pid), static_cast<uid_t>(uid)};
+    auto* ch = new Channel{request_fd, static_cast<pid_t>(pid), static_cast<uid_t>(uid), package};
     if (pthread_create(&t, &attr, serve_thread, ch) != 0) {
         delete ch;
         close(request_fd);

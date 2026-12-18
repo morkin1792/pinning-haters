@@ -7,6 +7,7 @@
 // License, or (at your option) any later version. This program is distributed WITHOUT ANY WARRANTY;
 // see <https://www.gnu.org/licenses/> for details.
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
@@ -97,14 +98,21 @@ void close_channel() {
     g_request_fd = -1;
 }
 
-// A pipe whose reader is gone turns write() into SIGPIPE, which would kill the app: look first.
-bool send_request(const ipc::ChainRequest& rq, const std::string& host) {
-    pollfd pfd{g_request_fd, POLLOUT, 0};
-    if (poll(&pfd, 1, 0) < 0 || (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) return false;
-    std::vector<uint8_t> msg(sizeof(rq) + host.size());
+// Called with g_lock held, which is what keeps a message larger than PIPE_BUF in one piece. A pipe
+// whose reader is gone turns write() into SIGPIPE, which would kill the app: look first, every time.
+bool send_request(const ipc::ChainRequest& rq, const std::string& host, const uint8_t* blob = nullptr) {
+    std::vector<uint8_t> msg(sizeof(rq) + host.size() + rq.blob_len);
     memcpy(msg.data(), &rq, sizeof(rq));
     memcpy(msg.data() + sizeof(rq), host.data(), host.size());
-    return ::write(g_request_fd, msg.data(), msg.size()) == static_cast<ssize_t>(msg.size());  // < PIPE_BUF: atomic
+    if (rq.blob_len) memcpy(msg.data() + sizeof(rq) + host.size(), blob, rq.blob_len);
+    for (size_t off = 0; off < msg.size();) {
+        pollfd pfd{g_request_fd, POLLOUT, 0};
+        if (poll(&pfd, 1, 2000) <= 0 || (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) return false;
+        const ssize_t w = ::write(g_request_fd, msg.data() + off, msg.size() - off);
+        if (w < 0 && errno != EAGAIN && errno != EINTR) return false;
+        if (w > 0) off += static_cast<size_t>(w);
+    }
+    return true;
 }
 
 uint32_t reply_id() { return __atomic_load_n(&g_reply->hdr.id, __ATOMIC_ACQUIRE); }
@@ -144,7 +152,7 @@ const void* conscrypt_stack(const RealChain* chain) {
 const RealChain* fetch(const std::string& host, uint16_t port) {
     if (g_request_fd < 0) return nullptr;
     const ipc::ChainRequest rq{g_next_id++, static_cast<uint16_t>(host.size()), port,
-                               reinterpret_cast<uint64_t>(g_reply)};
+                               reinterpret_cast<uint64_t>(g_reply), ipc::MSG_CHAIN, 0, 0};
     if (!send_request(rq, host)) {
         PH_LOGW("[peer_chain] companion channel is gone; real_chain is off for this process");
         close_channel();
@@ -180,9 +188,22 @@ uint16_t peer_port_of_fd(int fd) {
     return 443;
 }
 
-void real_chain_init(int request_fd) {
+bool channel_upload(uint16_t kind, const char* host, const uint8_t* blob, size_t blob_len) {
+    const std::string name = host && *host && strlen(host) <= ipc::CHAIN_HOST_MAX ? host : "unknown";
+    pthread_mutex_lock(&g_lock);
+    bool ok = g_request_fd >= 0 && blob_len <= ipc::CLIENT_CERT_MAX;
+    if (ok) {
+        const ipc::ChainRequest rq{g_next_id++, static_cast<uint16_t>(name.size()), 0, 0, kind, 0, static_cast<uint32_t>(blob_len)};
+        ok = send_request(rq, name, blob);
+        if (!ok) close_channel();
+    }
+    pthread_mutex_unlock(&g_lock);
+    return ok;
+}
+
+void real_chain_init(int request_fd, bool real_chain) {
     g_request_fd = request_fd;
-    if (request_fd < 0) return;
+    if (request_fd < 0 || !real_chain) return;
     g_cache = new std::map<std::string, const RealChain*>();
     g_conscrypt_stacks = new std::map<const RealChain*, const void*>();
     g_reply = new ReplyBuffer{};

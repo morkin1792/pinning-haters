@@ -45,6 +45,7 @@ enum FlagBits : uint8_t {
     FLAG_SYSTEM_APP = 1 << 4,
     FLAG_SELF_REMAP = 1 << 5,  // hide.self_remap: re-map this module's own pages anonymously after hooking  // no /data/app install dir: oat lives on a read-only partition, nothing to evict
     FLAG_REAL_CHAIN = 1 << 6,  // packages.<pkg>.real_chain: show conscrypt the server's real certificate chain
+    FLAG_CLIENT_CERT = 1 << 7,  // packages.<pkg>.export_client_cert: save the client certificate and key the app presents
 };
 
 namespace ipc {
@@ -93,17 +94,26 @@ constexpr size_t LOG_MAX = 1024;
 // process_vm_writev: `length` and the body first, then `id`, which the app polls for. The body is
 // repeated [uint32 der_len][der], leaf first; length 0 = no chain. The pid is the one the companion
 // saw on the Zygisk socket, never a value from the request.
+//
+// The same pipe carries one more message, MSG_CLIENT_CERT (export_client_cert): `blob_len` bytes follow
+// the host name, [uint32 len][PKCS#8 key DER] then [uint32 len][certificate DER]... leaf first. It
+// has no reply.
+enum : uint16_t { MSG_CHAIN = 1, MSG_CLIENT_CERT = 2 };
 struct ChainRequest {
     uint32_t id;
     uint16_t host_len;
     uint16_t port;
     uint64_t reply_addr;
+    uint16_t kind;
+    uint16_t reserved;
+    uint32_t blob_len;
 };
 struct ChainReply {
     uint32_t id;  // written last
     uint32_t length;
 };
 constexpr size_t CHAIN_HOST_MAX = 253;
+constexpr size_t CLIENT_CERT_MAX = 32 * 1024;
 constexpr size_t CHAIN_MAX = 60 * 1024;  // fits one pipe buffer, so the companion never blocks mid-reply
 
 }  // namespace ipc

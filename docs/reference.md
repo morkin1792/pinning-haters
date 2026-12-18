@@ -147,6 +147,7 @@ The complete schema is `examples/config.example.json`:
 | `packages.<pkg>.stealth` | tier string | inherits `stealth` | Replaces the global ceiling **for that package only**, in either direction. |
 | `packages.<pkg>.real_chain` | bool | `false` | **Prototype.** The app's Java TLS stack (conscrypt) reports the server's *real* certificate chain instead of the proxy's: its `TrustManager`s, Network Security Config pins and any code that reads `SSLSession.getPeerCertificates()` see genuine certificates, while the connection still ends at the proxy. The root companion fetches each chain with its own direct handshake to the same host name (port 443 for engine sockets), once per host per hour. Covers pinning written by hand in the app, which no library hook reaches. See [Showing the app the real chain](#showing-the-app-the-real-chain-real_chain). |
 | `packages.<pkg>.redirect` | `"<ipv4>:<port>"` | unset | Send that package's TCP 80 and 443 to a proxy listener with a firewall rule on its uid, for apps that ignore the system proxy. Off unless set. See [Apps that ignore the system proxy](#apps-that-ignore-the-system-proxy). |
+| `packages.<pkg>.export_client_cert` | bool | `false` | Mutual TLS: when the app presents a client certificate, save the certificate chain and its private key to `/data/adb/pinning_haters/client_certs/<package>/<host>-<hash>.pem` (root, 0600). Only for keys that exist in the app's memory; a key in the Android Keystore cannot be exported and the log says so. See [Client certificates](#client-certificates-export_client_cert). |
 | `packages.<pkg>.redirect_ports` | array of port numbers | `[]` | Further TCP ports of that package sent to the same listener, for an API that is not on 80 or 443 (up to 16). Only with `redirect`. The listener still has to learn the destination from the request: a Host header that names the port, or the TLS server name. Shown in the launch log as `redirect=<ip:port>+8443,9443`. |
 | `relax_hostname_verification` | bool | `false` | Also neutralise hostname verifiers (`okhttp3.internal.tls.OkHostnameVerifier`, an app-bundled Apache `AbstractVerifier`). Not `HttpsURLConnection`'s default verifier, which is bootclasspath. Hostname verification is not pinning; a proxy presenting a certificate for the right host does not need this. |
 | `surfaces.platform_tls` | bool | `true` | The conscrypt `custom_verify` wrap. |
@@ -297,6 +298,33 @@ What each stack gets:
 Other limits: engine sockets carry no fd, so their port is assumed to be 443. If the companion cannot reach the
 server, the log says `the companion found no chain` and the proxy's chain stays visible, so the
 existing overrides still apply. The server sees one extra handshake from the device per host.
+
+## Client certificates (`export_client_cert`)
+
+Some servers require a certificate from the client (mutual TLS). With pinning off the proxy can
+impersonate the server to the app, but it cannot impersonate the app to the server without the
+app's certificate and key.
+
+conscrypt hands both to BoringSSL in one call, `SSL_set_chain_and_key`, an import of
+`libjavacrypto.so`. With logging on, the module wraps that call (surface `client_cert`) and the log
+says `the app presents a client certificate` the first time each certificate is used: the usual
+unexplained reason an unpinned app still gets nothing from the server. With `export_client_cert`
+the chain and the PKCS#8 key go to the companion, which writes one PEM file per certificate. Turn it
+into what the proxy wants:
+
+```sh
+adb shell su -c 'cat /data/adb/pinning_haters/client_certs/<package>/<file>.pem' > client.pem
+openssl pkcs12 -export -in client.pem -out client.p12      # Burp: Settings > Network > TLS > Client TLS certificates
+```
+
+The app only presents its certificate to a server that asks for one, and an interception proxy
+normally does not ask. Capture it with the redirect off (the app talks to the real server), then
+turn the redirect back on. A proxy that can request client certificates (mitmproxy's
+`request_client_cert`) also triggers it.
+
+A key generated in or imported into the Android Keystore is used through the keystore and never
+exists in the app's memory. The log then says the key cannot be exported, no file is written, and no
+proxy can present that certificate. Bundled TLS stacks and Flutter are not covered by this export.
 
 ## Building
 

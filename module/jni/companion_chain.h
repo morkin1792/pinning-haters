@@ -12,5 +12,7 @@
 namespace ph::chain {
 // Takes ownership of the request pipe and answers ChainRequests on a detached thread until the app
 // process closes its end. Replies are written into `pid`'s memory, only while it runs as `uid`.
-void serve(int request_fd, int pid, unsigned uid);
+// Client certificates the app uploads (export_client_cert) are written under
+// /data/adb/pinning_haters/client_certs/<package>/.
+void serve(int request_fd, int pid, unsigned uid, const char* package);
 }  // namespace ph::chain

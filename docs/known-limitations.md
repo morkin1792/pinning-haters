@@ -3,6 +3,41 @@
 What pinning-haters does not reach, and what it costs. Entries marked *permanent* are design
 boundaries; the rest are tier or phase boundaries with a planned path.
 
+
+## Things that look like a pinning failure and are not the module's to fix
+
+Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeoffs.md).
+
+- **Traffic another app sends for the target.** The redirect and every override are per app. A
+  login opened in a Custom Tab is the browser's traffic; a download handed to the system is the
+  system's. Target the browser as well (the WebUI points this out when the app can open web pages).
+- **Mutual TLS.** A server that demands a client certificate refuses the proxy with pinning fully
+  off. `export_client_cert` saves a software key for the proxy; a key in the Android Keystore
+  cannot be exported by anything, and that app cannot be intercepted by a proxy.
+- **The server recognises the proxy.** A WAF that fingerprints the TLS handshake answers the app
+  and blocks the proxy. Nothing on the phone changes that; it is a proxy setting.
+- **Protocols that are not HTTP.** MQTT or XMPP over TLS on a redirected port reaches an HTTP
+  proxy that cannot carry it. That feature of the app stops working while the redirect is on.
+- **Connections without a server name.** No SNI means an invisible proxy cannot route the TLS
+  connection, and `real_chain` has no host to fetch for.
+
+## What `real_chain` changes outside the app
+
+- The chain is fetched from the phone itself, not through the proxy: the server sees one more
+  handshake, from the phone's own address. Mind it when the target allow-lists addresses or when
+  the server's logs matter.
+- A host that serves different certificates to different clients (RSA and ECDSA side by side) may
+  hand the fetch a certificate other than the one the app pins. The check then fails as before.
+- A host the phone cannot reach directly gets no real chain; the proxy's stays visible and only
+  the other overrides apply.
+
+## Chromium outside the app's own DEX
+
+- **`android.net.http.HttpEngine`** (Android 14 and later) is Cronet as part of the system. Its
+  Java verifier and its pin API are on the boot class path, where no DEX patch reaches. Not covered.
+- **Cronet delivered by Google Play Services** is patched only if that copy keeps Cronet's class
+  names; unverified.
+
 ## Never reachable (permanent)
 
 - **TEE / StrongBox-backed pinning.** A chain validated inside TrustZone or a StrongBox applet,

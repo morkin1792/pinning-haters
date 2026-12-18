@@ -11,6 +11,16 @@ All notable changes to pinning-haters are recorded here. The format follows
   returns at once. The platform wrap overrides TrustKit's rejection but keeps its `TrustManager`
   running, so TrustKit used to POST the proxy's chain to its report URIs (Data Theorem's endpoint by
   default) and broadcast it in-process on every intercepted connection. Verified on Android 11.
+- `packages.<pkg>.export_client_cert` and surface `client_cert` (mutual TLS): the client certificate
+  and key an app presents are saved for the proxy, when the key is ordinary app data; a keystore key
+  is reported as not exportable. With logging on, the log says when a client certificate is in play.
+  Test app checks `client_cert` and `client_cert_keystore` against a local `openssl s_server`
+  (`tests/test-app/mtls/serve.sh`). Verified on Android 11.
+- WebUI: a hint, with a one-tap fix, when a targeted app can open web logins in a browser that is
+  not targeted; a switch for the client-certificate export.
+- `tools/device_matrix.py`: runs the fixture apps through every configuration on a phone and
+  compares each verdict with the expectation. `docs/device-matrix.md` has the procedure and the
+  results per device; `docs/tradeoffs.md` says in plain language what each option gives and costs.
 - `okhttp_pinner` in minified apps: when `okhttp3.CertificatePinner` has lost its name, the check
   is found by the failure message it builds and patched the same way (`AnchorTarget`). Verified
   on Android 11 with an R8-minified build of the test app (`MINIFY=1 tests/test-app/build_manual.sh`).
