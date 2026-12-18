@@ -43,6 +43,19 @@ for api in "${apis[@]}"; do
         echo "   FAIL platform TLS wrap: no JUMP_SLOT for SSL_(CTX_)?set_custom_verify in libjavacrypto.so"; ok=0
         imports_glob_dat "$dir/libjavacrypto.so" SSL_set_custom_verify && echo "        (present as GLOB_DAT only)"
     fi
+    # real_chain: the peer-chain getter whose slot is rewritten, and the provider functions the
+    # replacement reads from libjavacrypto's own slots (the stack helpers were renamed in API 35).
+    missing=""
+    for sym in SSL_get0_peer_certificates SSL_get_servername CRYPTO_BUFFER_new; do
+        imports "$dir/libjavacrypto.so" "$sym" || missing="$missing $sym"
+    done
+    { imports "$dir/libjavacrypto.so" sk_new_null || imports "$dir/libjavacrypto.so" OPENSSL_sk_new_null; } || missing="$missing sk_new_null"
+    { imports "$dir/libjavacrypto.so" sk_push || imports "$dir/libjavacrypto.so" OPENSSL_sk_push; } || missing="$missing sk_push"
+    if [ -z "$missing" ]; then
+        echo "   PASS real_chain: libjavacrypto.so imports SSL_get0_peer_certificates and the helpers its replacement needs"
+    else
+        echo "   FAIL real_chain: libjavacrypto.so lacks JUMP_SLOTs for:$missing"; ok=0
+    fi
     if imports "$dir/libdexfile.so" adler32; then
         echo "   PASS DEX interception: libdexfile.so imports adler32 via JUMP_SLOT"
     else

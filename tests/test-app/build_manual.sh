@@ -3,7 +3,8 @@
 # Builds and signs app-debug.apk without Gradle: aapt2 + javac + d8 + zipalign + apksigner.
 # Needs: javac, keytool, $BUILD_TOOLS (a build-tools dir with aapt2/d8/zipalign/apksigner),
 # $ANDROID_JAR (platforms/android-34/android.jar), and the three runtime jars in $JARS_DIR
-# (okhttp-4.12.0.jar, okio-jvm-3.6.0.jar, kotlin-stdlib-1.8.21.jar). MINIFY=1 runs R8 over the
+# (okhttp-4.12.0.jar, okio-jvm-3.6.0.jar, kotlin-stdlib-1.8.21.jar) plus the Cronet set that
+# tools/fetch_testapp_deps.sh unpacks there. MINIFY=1 runs R8 over the
 # libraries (minify.pro) so their class names are gone, as in a release build.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -23,10 +24,14 @@ JAVA
 "$BUILD_TOOLS/aapt2" link -o "$out/base.apk" -I "$ANDROID_JAR" --manifest "$src/AndroidManifest.xml" \
     --java "$out/gen" --min-sdk-version 30 --target-sdk-version 34 --version-code 1 --version-name 0.1 "$out/res.zip"
 
-cp="$ANDROID_JAR:$JARS_DIR/okhttp-4.12.0.jar:$JARS_DIR/okio-jvm-3.6.0.jar:$JARS_DIR/kotlin-stdlib-1.8.21.jar"
+# Embedded Cronet for the cronet_pins check: its three jars, the two libraries they need at run time,
+# and libcronet (tools/fetch_testapp_deps.sh unpacks all of it from the AARs).
+cronet=("$JARS_DIR"/cronet-api-*.jar "$JARS_DIR"/cronet-common-*.jar "$JARS_DIR"/cronet-embedded-*.jar
+        "$JARS_DIR/protobuf-javalite-3.22.3.jar" "$JARS_DIR/androidx-core-1.10.1.jar")
+cp="$ANDROID_JAR:$JARS_DIR/okhttp-4.12.0.jar:$JARS_DIR/okio-jvm-3.6.0.jar:$JARS_DIR/kotlin-stdlib-1.8.21.jar:$(IFS=:; echo "${cronet[*]}")"
 find "$src/java" "$out/gen" -name '*.java' -print0 | xargs -0 javac --release 17 -g -nowarn -cp "$cp" -d "$out/classes"
 mapfile -d '' classes < <(find "$out/classes" -name '*.class' -print0)
-jars=("$JARS_DIR/okhttp-4.12.0.jar" "$JARS_DIR/okio-jvm-3.6.0.jar" "$JARS_DIR/kotlin-stdlib-1.8.21.jar")
+jars=("$JARS_DIR/okhttp-4.12.0.jar" "$JARS_DIR/okio-jvm-3.6.0.jar" "$JARS_DIR/kotlin-stdlib-1.8.21.jar" "${cronet[@]}")
 if [ -n "${MINIFY:-}" ]; then
     # A minified build: okhttp3.CertificatePinner loses its name, which is what the string-anchored
     # pinner target exists for. R8 ships inside build-tools' d8.jar.
@@ -38,6 +43,8 @@ fi
 
 # JNI helper for the executable-bytes check (needs the NDK; the APK still builds without it).
 ndk=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}
+mkdir -p "$out/lib/arm64-v8a"
+cp "$JARS_DIR"/cronet-jni/arm64-v8a/libcronet.*.so "$out/lib/arm64-v8a/"
 if [ -d "$ndk" ]; then
     mkdir -p "$out/lib/arm64-v8a"
     "$ndk"/toolchains/llvm/prebuilt/*/bin/clang --target=aarch64-linux-android30 -shared -fPIC -O2 -Wall \

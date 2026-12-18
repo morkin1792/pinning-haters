@@ -22,8 +22,9 @@ All notable changes to pinning-haters are recorded here. The format follows
 - `cronet_pins` surface: embedded Cronet's `addPublicKeyPins` and
   `enablePublicKeyPinningBypassForLocalTrustAnchors` become `return this` (new `RETURN_THIS`
   replacement), so an app that turned off the local-anchor exemption no longer has its pins
-  enforced natively. The rows patch and Cronet still works on Android 11; a pinned Cronet request
-  has not been exercised.
+  enforced natively. Verified on Android 11 with the test app's `cronet_pins` check (Cronet 119,
+  pins that match nothing, bypass off): `ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN` untargeted, HTTP 200
+  targeted.
 - `vendor_pinner` surface: IBM MobileFirst / Worklight's post-handshake pinning verifier and its
   pin-registration API. Not exercised against the SDK.
 - `real_chain` for OpenSSL/BoringSSL shipped as shared libraries: the peer-certificate getters are
