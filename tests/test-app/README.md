@@ -12,6 +12,7 @@ The one APK that exercises the four things that distinguish this architecture (p
 | `post_handshake_digest` | app code that reads the session's chain and compares public-key hashes with `testPins` (`gradle.properties`) | FAIL at `max`; PASS with `real_chain: true` for the package (`peer_chain`) |
 | `webview` | `chromium` (WebView loads `untrusted-root.badssl.com`) | PASS once the Chromium verifier patch is in; FAIL with SSL error 3 otherwise |
 | `static_openssl` | `static_openssl` (a bundled OpenSSL 3.x, `libtestossl.so`, handshakes with `untrusted-root.badssl.com` under `SSL_VERIFY_PEER`, once through `TLS_client_method` and once through `TLS_method`; it connects directly, so Burp's system CA cannot make it pass) | PASS with `verify_result=0` twice; FAIL with `verify_result=19` untargeted; SKIP when the APK was built without `OPENSSL_DIR` |
+| `dynamic_openssl` | native pinning by hand over a *shared* OpenSSL the app bundles (`libtestdyn.so` → `libssl.so`): reads the peer chain from libssl after the handshake and compares key hashes with `testPins`, as libcurl's pinned public key does | FAIL at `max` (the proxy's keys); PASS with `real_chain: true`; SKIP when `OPENSSL_DIR` has no shared build |
 | `exec_bytes` (second button) | release check, plan §1.16 item 6 | PASS: every file-backed executable mapping is byte-identical to disk (read through `/proc/self/mem`, no native code) |
 
 A test app where everything passes teaches nothing about the tier boundaries.

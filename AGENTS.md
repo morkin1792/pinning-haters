@@ -1355,3 +1355,52 @@ to wrap).
 A trap for the test app: OkHttp runs the platform `TrustManager` a second time after the handshake
 (its chain cleaner). The app's deliberately wrong NSC pin-set makes that call fail on `testHost`,
 which no hook can override, so `okhttp_real_pins` talks to `testHostPlain` instead.
+
+### What the public unpinning scripts had that the table did not (2026-12-17)
+
+Seven Frida scripts were read against the tables. Most of their hooks are TrustManagers or legacy
+conscrypt internals the `custom_verify` wrap already reaches. What they had beyond that, and what
+was done about it:
+
+- **OkHttp 2.x** (`com.squareup.okhttp.CertificatePinner`): two rows under `okhttp_pinner`, and its
+  hostname verifier in the opt-in group.
+- **Cronet's pin API**: `cronet_pins`, with the new `RETURN_THIS` kind. Patching the builder (do not
+  register pins, leave the local-anchor exemption at its default) is the Java-side route the scripts
+  take and stays `max`; the row replaces the old "Cronet pin APIs are `compat`" position.
+- **IBM MobileFirst / Worklight**: `vendor_pinner`. SDK-level and name-stable, so within the
+  one-module-one-job rule; the signatures come from the scripts, not from an SDK build.
+- **The dynamic "patch whatever threw `SSLPeerUnverifiedException`" trick**: not adopted. It
+  installs hooks at runtime from inside the process on first failure. `real_chain` is the quiet
+  equivalent: a pinner whose class names were minified away reads the real chain and passes.
+- **`TrustManagerImpl.checkTrustedRecursive` outside the handshake** (`X509TrustManagerExtensions`,
+  OkHttp's chain cleaner): bootclasspath, unreachable by DEX patching; covered by `real_chain`.
+
+Two of the scripts were app-specific and no row was taken from them, but each shows a general shape:
+(a) a native TLS stack that verifies by calling up into a Java class of the app, the same shape as
+Chromium's `AndroidNetworkLibrary`, which a DEX row reaches once the class is known; (b) a verify
+function inside the app's own native library, found by byte pattern and forced to succeed, which is
+an inline hook and therefore `balanced` at best. Both need per-app knowledge. The generic mechanism
+that would carry such knowledge is a local rules file (class/method/signature/replacement for the
+DEX path; library/pattern for the native one) read by the companion; see "Why the recipe system
+might never be built" before starting, the local-file form is far smaller than the signed feed
+discussed there, and it is the owner's call.
+
+### `real_chain` for bundled shared OpenSSL/BoringSSL: getters hooked in the consumer (2026-12-17)
+
+Native pin checks (libcurl's pinned public key, an app's own comparison) read the peer through
+libssl's getters after the handshake. Where libssl is a separate shared library those calls are
+import slots of the calling library, the edge the bundled-TLS rows already use. Decisions:
+
+- **X509 objects are made by the provider's own `d2i_X509`**, never laid out by hand: OpenSSL's X509
+  is not a stable struct. The provider is found from the original getter's address (`dladdr`), its
+  libcrypto as the library its `X509_free` import resolves into.
+- **Ownership follows each getter's contract**: the get1 forms return a fresh object the caller
+  frees (the served one is released with the provider's `X509_free`); the get0 forms and the chain
+  return objects cached per chain and provider, never freed.
+- **The port is real.** The redirect is DNAT, so `getpeername` on the SSL's fd reports the server's
+  own port.
+- With `real_chain` off these rows print nothing; the conscrypt row already names the switch.
+- Statically linked OpenSSL has no slot and no table member that parses the chain; not reached.
+
+Verified on the K20: `dynamic_openssl` (OpenSSL 3.4.1 shared, SPKI pins over
+`SSL_get_peer_cert_chain`, both leaf getters) FAILs with `real_chain: false`, PASSes with `true`.

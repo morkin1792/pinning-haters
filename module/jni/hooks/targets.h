@@ -25,6 +25,8 @@ enum class SurfaceId : uint8_t {
     CERT_TRANSPARENCY,  // Certificate Transparency libraries (appmattus/babylon): interceptor, hostname verifier, trust manager
     CHROMIUM,           // WebView / Cronet / HTTP3: Chromium's Java certificate verifier in the provider's DEX
     PIN_REPORTING,      // pin-failure reporters (TrustKit): side effects of a rejection the wrap overrides
+    CRONET_PINS,        // Cronet's Java builder: public-key pins and the local-anchor bypass switch
+    VENDOR_PINNER,      // vendor SDK pinners that run after the handshake (IBM MobileFirst / Worklight)
     PEER_CHAIN,         // real_chain: conscrypt's SSL_get0_peer_certificates returns the server's real chain
     HOSTNAME_VERIFIER,  // opt-in group, not pinning
     BUNDLED_TLS,        // app-shipped BoringSSL/OpenSSL with exported symbols
@@ -48,6 +50,9 @@ enum class ReplacementKind : uint8_t {
     RETURN_VOID,
     RETURN_TRUE,
     RETURN_FALSE,
+    // `return this`, for builder-style setters: the call is accepted and changes nothing. Instance
+    // methods only; one code unit (return-object on the register that holds `this`).
+    RETURN_THIS,
     // For okhttp3.Interceptor.intercept(Chain): the body becomes `return chain.proceed(chain.request())`.
     // The two Chain method ids are resolved from the DEX being patched, so this works for any library
     // that implements pinning or Certificate Transparency as an OkHttp interceptor.

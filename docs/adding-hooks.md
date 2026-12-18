@@ -45,7 +45,7 @@ struct JavaTarget {
   const char* class_descriptor;  // "Lokhttp3/CertificatePinner;"  (DEX descriptor, L...; form)
   const char* method_name;       // "check"  (exact, including Kotlin suffixes like "check$okhttp")
   const char* method_signature;  // "(Ljava/lang/String;Ljava/util/List;)V"  (DEX method descriptor)
-  ReplacementKind replacement;   // RETURN_VOID | RETURN_TRUE | RETURN_FALSE | INTERCEPTOR_PROCEED | RETURN_NEW_INSTANCE | CHROMIUM_TRUST_LEAF
+  ReplacementKind replacement;   // RETURN_VOID | RETURN_TRUE | RETURN_FALSE | RETURN_THIS | INTERCEPTOR_PROCEED | RETURN_NEW_INSTANCE | CHROMIUM_TRUST_LEAF
   Tier min_tier;                 // Tier::MAX for DEX patches
   SurfaceId surface;             // coverage ladder
   const char* label;             // "okhttp3.CertificatePinner.check(String, List) 3.x-5.x"
@@ -78,6 +78,10 @@ struct JavaTarget {
   `outs_size >= 2` (every real interceptor calls `proceed`, so the verifier's outs check holds);
   `no_callee` means the DEX never references the Chain methods. Use it for any library whose
   pinning or CT check lives in an interceptor.
+- `RETURN_THIS` is for builder-style setters that must accept the call and change nothing: one code
+  unit, `return-object` on the register holding `this` (`registers_size - ins_size`). Instance
+  methods only (`ins_size >= 1`), and the declared return type must be the class itself or a
+  supertype, which the verifier checks. Cronet's `CronetEngineBuilderImpl` is the first user.
 - `RETURN_TRUE`/`RETURN_FALSE` need at least one register (`registers_size >= 1`),
   which every real method has. `RETURN_FIRST_ARG` is **not implemented**: its former consumers were
   all bootclasspath targets that were removed. If a future target needs it, `p0` is `this` for

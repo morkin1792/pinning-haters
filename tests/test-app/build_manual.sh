@@ -38,12 +38,20 @@ fi
 # A statically linked OpenSSL for the static_openssl check: libssl.a and libcrypto.a whole-archived
 # into one library with -Bsymbolic, so its chain check is a direct call (no GOT edge) and only the
 # SSL_METHOD table swap reaches it. OPENSSL_DIR is an OpenSSL 3.x source tree built with
-# `./Configure android-arm64 -D__ANDROID_API__=30 no-shared no-tests no-engine no-dso && make build_libs`.
+# `./Configure android-arm64 -D__ANDROID_API__=30 shared no-tests no-engine no-dso && make build_libs`.
 if [ -n "$ndk" ] && [ -n "${OPENSSL_DIR:-}" ] && [ -f "$OPENSSL_DIR/libssl.a" ]; then
     mkdir -p "$out/lib/arm64-v8a"
     "$ndk"/toolchains/llvm/prebuilt/*/bin/clang --target=aarch64-linux-android30 -shared -fPIC -O2 -Wall \
         -I"$OPENSSL_DIR/include" -o "$out/lib/arm64-v8a/libtestossl.so" "$src/cpp/static_openssl.c" \
         -Wl,--whole-archive "$OPENSSL_DIR/libssl.a" "$OPENSSL_DIR/libcrypto.a" -Wl,--no-whole-archive -Wl,-Bsymbolic -lz
+fi
+# The same tree's shared libraries (present when OpenSSL was configured `shared`) for the
+# dynamic_openssl check: libtestdyn.so imports everything from the bundled libssl.so/libcrypto.so.
+if [ -n "$ndk" ] && [ -n "${OPENSSL_DIR:-}" ] && [ -f "$OPENSSL_DIR/libssl.so" ]; then
+    cp "$OPENSSL_DIR/libssl.so" "$OPENSSL_DIR/libcrypto.so" "$out/lib/arm64-v8a/"
+    "$ndk"/toolchains/llvm/prebuilt/*/bin/clang --target=aarch64-linux-android30 -shared -fPIC -O2 -Wall \
+        -I"$OPENSSL_DIR/include" -o "$out/lib/arm64-v8a/libtestdyn.so" "$src/cpp/dynamic_openssl.c" \
+        -L"$OPENSSL_DIR" -lssl -lcrypto
 fi
 
 (cd "$out" && python3 - <<'PY'

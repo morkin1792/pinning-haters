@@ -25,6 +25,7 @@ Template template_for(ReplacementKind kind) {
         case ReplacementKind::RETURN_VOID: return {{RETURN_VOID_UNIT, 0}, 1, 0};
         case ReplacementKind::RETURN_TRUE: return {{CONST4_V0_1_UNIT, RETURN_V0_UNIT}, 2, 1};
         case ReplacementKind::RETURN_FALSE: return {{CONST4_V0_0_UNIT, RETURN_V0_UNIT}, 2, 1};
+        case ReplacementKind::RETURN_THIS: break;  // needs the code item: see patch_code_item
         case ReplacementKind::INTERCEPTOR_PROCEED:
         case ReplacementKind::RETURN_NEW_INSTANCE:
         case ReplacementKind::CHROMIUM_TRUST_LEAF: break;  // handled by their own patch_code_item_* functions
@@ -134,7 +135,13 @@ PatchResult patch_code_item(CodeItem* code, size_t bytes_available, ReplacementK
     if (bytes_available < sizeof(CodeItem)) return PatchResult::MALFORMED;
     const size_t units = code->insns_size;
     if (units > (bytes_available - sizeof(CodeItem)) / sizeof(uint16_t)) return PatchResult::MALFORMED;
-    const Template t = template_for(kind);
+    Template t = template_for(kind);
+    if (kind == ReplacementKind::RETURN_THIS) {
+        // `this` is the first incoming argument, and arguments occupy the last ins_size registers.
+        const unsigned self = code->registers_size - code->ins_size;
+        if (code->ins_size == 0 || code->ins_size > code->registers_size || self > 0xff) return PatchResult::NO_REGISTERS;
+        t = {{unit_11x(OPCODE_RETURN_OBJECT, static_cast<uint8_t>(self)), 0}, 1, 1};
+    }
     if (units < t.count) return PatchResult::TOO_SMALL;
     if (code->registers_size < t.registers_needed) return PatchResult::NO_REGISTERS;
 

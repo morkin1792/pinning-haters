@@ -11,6 +11,19 @@ All notable changes to pinning-haters are recorded here. The format follows
   returns at once. The platform wrap overrides TrustKit's rejection but keeps its `TrustManager`
   running, so TrustKit used to POST the proxy's chain to its report URIs (Data Theorem's endpoint by
   default) and broadcast it in-process on every intercepted connection. Verified on Android 11.
+- `okhttp_pinner` also covers OkHttp 2.x (`com.squareup.okhttp.CertificatePinner`); its hostname
+  verifier joins the opt-in `hostname_verifier` group.
+- `cronet_pins` surface: embedded Cronet's `addPublicKeyPins` and
+  `enablePublicKeyPinningBypassForLocalTrustAnchors` become `return this` (new `RETURN_THIS`
+  replacement), so an app that turned off the local-anchor exemption no longer has its pins
+  enforced natively. The rows patch and Cronet still works on Android 11; a pinned Cronet request
+  has not been exercised.
+- `vendor_pinner` surface: IBM MobileFirst / Worklight's post-handshake pinning verifier and its
+  pin-registration API. Not exercised against the SDK.
+- `real_chain` for OpenSSL/BoringSSL shipped as shared libraries: the peer-certificate getters are
+  hooked in the calling library and return X509 objects parsed from the real chain by the bundled
+  library's own `d2i_X509`. Native pin checks in the style of libcurl's pinned public key pass. Test
+  app check `dynamic_openssl`; `tools/fetch_testapp_deps.sh` now builds OpenSSL `shared`.
 - `packages.<pkg>.real_chain` (prototype, off unless set): the app's conscrypt reports the real
   server's certificate chain, fetched by the root companion over a direct connection, instead of
   the proxy's. Pinning the app does by hand after the handshake (`getPeerCertificates()` digest

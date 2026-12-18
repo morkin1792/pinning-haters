@@ -31,6 +31,13 @@ const JavaTarget kJavaTargets[] = {
     {"Lokhttp3/CertificatePinner;", "check", "(Ljava/lang/String;Lkotlin/jvm/functions/Function0;)V", RETURN_VOID,
      Tier::MAX, SurfaceId::OKHTTP_PINNER, "okhttp3.CertificatePinner.check(String, Function0) 4.0-4.2"},
 
+    // OkHttp 2.x (com.squareup.okhttp), still inside old SDKs: the same post-handshake pinner under
+    // its earlier package name.
+    {"Lcom/squareup/okhttp/CertificatePinner;", "check", "(Ljava/lang/String;Ljava/util/List;)V", RETURN_VOID, Tier::MAX,
+     SurfaceId::OKHTTP_PINNER, "com.squareup.okhttp.CertificatePinner.check(String, List) 2.x"},
+    {"Lcom/squareup/okhttp/CertificatePinner;", "check", "(Ljava/lang/String;[Ljava/security/cert/Certificate;)V",
+     RETURN_VOID, Tier::MAX, SurfaceId::OKHTTP_PINNER, "com.squareup.okhttp.CertificatePinner.check(String, Certificate...) 2.x"},
+
     // Conscrypt bundled by the app (org.conscrypt:conscrypt-android, used by OkHttp's ConscryptPlatform
     // and gRPC) and the copy Google Play services may install through ProviderInstaller
     // (jarjar'd under com.google.android.gms.org.conscrypt): their BoringSSL is statically linked,
@@ -83,6 +90,39 @@ const JavaTarget kJavaTargets[] = {
      "([[BLjava/lang/String;Ljava/lang/String;)Lorg/chromium/net/AndroidCertVerifyResult;", CHROMIUM_TRUST_LEAF,
      Tier::MAX, SurfaceId::CHROMIUM, "chromium AndroidNetworkLibrary.verifyServerCertificates (3 args)"},
 
+    // Cronet's own pins. Chromium skips them for a chain that does not end in a built-in root, which
+    // is what the verifier patch above produces, unless the app turned that exemption off
+    // (enablePublicKeyPinningBypassForLocalTrustAnchors(false)); then native code enforces the pins
+    // and the request dies with ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN. Both builder methods become
+    // `return this`: no pin is ever registered and the exemption keeps its default (on). The names
+    // are the contract between Cronet's API and implementation jars, so minification keeps them.
+    // Embedded Cronet only; android.net.http.HttpEngine is bootclasspath and out of reach here.
+    {"Lorg/chromium/net/impl/CronetEngineBuilderImpl;", "addPublicKeyPins",
+     "(Ljava/lang/String;Ljava/util/Set;ZLjava/util/Date;)Lorg/chromium/net/impl/CronetEngineBuilderImpl;", RETURN_THIS,
+     Tier::MAX, SurfaceId::CRONET_PINS, "Cronet CronetEngineBuilderImpl.addPublicKeyPins"},
+    {"Lorg/chromium/net/impl/CronetEngineBuilderImpl;", "enablePublicKeyPinningBypassForLocalTrustAnchors",
+     "(Z)Lorg/chromium/net/impl/CronetEngineBuilderImpl;", RETURN_THIS, Tier::MAX, SurfaceId::CRONET_PINS,
+     "Cronet CronetEngineBuilderImpl.enablePublicKeyPinningBypassForLocalTrustAnchors"},
+
+    // IBM MobileFirst / Worklight. Its pinning is a hostname verifier that compares the peer's public
+    // key after the handshake, plus the API that registers the pinned key. Signatures follow the
+    // Apache X509HostnameVerifier interface the class implements; taken from public unpinning
+    // scripts, not checked against an SDK build (a wrong overload reports method-absent, nothing more).
+#define WL_VERIFIER "Lcom/worklight/wlclient/certificatepinning/HostNameVerifierWithCertificatePinning;"
+    {WL_VERIFIER, "verify", "(Ljava/lang/String;Ljavax/net/ssl/SSLSocket;)V", RETURN_VOID, Tier::MAX,
+     SurfaceId::VENDOR_PINNER, "Worklight HostNameVerifierWithCertificatePinning.verify(String, SSLSocket)"},
+    {WL_VERIFIER, "verify", "(Ljava/lang/String;Ljava/security/cert/X509Certificate;)V", RETURN_VOID, Tier::MAX,
+     SurfaceId::VENDOR_PINNER, "Worklight HostNameVerifierWithCertificatePinning.verify(String, X509Certificate)"},
+    {WL_VERIFIER, "verify", "(Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;)V", RETURN_VOID, Tier::MAX,
+     SurfaceId::VENDOR_PINNER, "Worklight HostNameVerifierWithCertificatePinning.verify(String, String[], String[])"},
+    {WL_VERIFIER, "verify", "(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z", RETURN_TRUE, Tier::MAX,
+     SurfaceId::VENDOR_PINNER, "Worklight HostNameVerifierWithCertificatePinning.verify(String, SSLSession)"},
+#undef WL_VERIFIER
+    {"Lcom/worklight/wlclient/api/WLClient;", "pinTrustedCertificatePublicKey", "(Ljava/lang/String;)V", RETURN_VOID,
+     Tier::MAX, SurfaceId::VENDOR_PINNER, "MobileFirst WLClient.pinTrustedCertificatePublicKey(String)"},
+    {"Lcom/worklight/wlclient/api/WLClient;", "pinTrustedCertificatePublicKey", "([Ljava/lang/String;)V", RETURN_VOID,
+     Tier::MAX, SurfaceId::VENDOR_PINNER, "MobileFirst WLClient.pinTrustedCertificatePublicKey(String[])"},
+
     // Pin-failure reporting. The conscrypt wrap keeps the TrustManager running and only discards its
     // verdict, so TrustKit's PinningTrustManager still records the "failure" and hands it to its
     // reporter, which POSTs the served chain (the proxy's CA included) to every report-uri, by default
@@ -112,6 +152,11 @@ const JavaTarget kJavaTargets[] = {
      RETURN_TRUE, Tier::MAX, SurfaceId::HOSTNAME_VERIFIER, "okhttp3 OkHostnameVerifier.verify(String, SSLSession)"},
     {"Lokhttp3/internal/tls/OkHostnameVerifier;", "verify", "(Ljava/lang/String;Ljava/security/cert/X509Certificate;)Z",
      RETURN_TRUE, Tier::MAX, SurfaceId::HOSTNAME_VERIFIER, "okhttp3 OkHostnameVerifier.verify(String, X509Certificate)"},
+    {"Lcom/squareup/okhttp/internal/tls/OkHostnameVerifier;", "verify", "(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z",
+     RETURN_TRUE, Tier::MAX, SurfaceId::HOSTNAME_VERIFIER, "com.squareup.okhttp OkHostnameVerifier.verify(String, SSLSession) 2.x"},
+    {"Lcom/squareup/okhttp/internal/tls/OkHostnameVerifier;", "verify",
+     "(Ljava/lang/String;Ljava/security/cert/X509Certificate;)Z", RETURN_TRUE, Tier::MAX, SurfaceId::HOSTNAME_VERIFIER,
+     "com.squareup.okhttp OkHostnameVerifier.verify(String, X509Certificate) 2.x"},
     // Apache HttpClient as bundled by the app. The platform copy (org.apache.http.legacy) is a
     // dexpreopted system library and is not reached by the DEX path.
     {"Lorg/apache/http/conn/ssl/AbstractVerifier;", "verify", "(Ljava/lang/String;Ljavax/net/ssl/SSLSocket;)V",

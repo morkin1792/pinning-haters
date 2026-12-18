@@ -64,7 +64,8 @@ boundaries; the rest are tier or phase boundaries with a planned path.
 - **Apps on adopted storage** (`/mnt/expand/<uuid>/`) are not evicted by the companion and are
   reported with `reason=system_app`; the DEX path then relies on `aot.stat_hook_fallback` alone.
 - **Cronet.** Statically links BoringSSL, so the bundled-TLS slots do not exist; its own pin APIs
-  are a separate matter. `balanced` for the TLS stack, `compat` for the pin APIs. Reported as
+  are a separate matter. `balanced` for the TLS stack; the pin APIs are neutralised at `max` in the
+  Java builder (`cronet_pins`), for embedded Cronet only. Reported as
   `cronet`. Whether Cronet's default system-trust path passes through the conscrypt edge has not been
   verified on a device; the module does not count on it.
 - **The `balanced` and `compat` tiers themselves.** No inline or pattern backend ships in v0.2.0.

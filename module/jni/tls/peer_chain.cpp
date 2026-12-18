@@ -167,9 +167,11 @@ const RealChain* fetch(const std::string& host, uint16_t port) {
 
 // Engine sockets (the default since Android 10) run BoringSSL over memory BIOs and have no fd;
 // for those the port is assumed to be 443.
-uint16_t peer_port(const void* ssl) {
-    if (!g_p.get_fd) return 443;
-    const int fd = g_p.get_fd(ssl);
+uint16_t peer_port(const void* ssl) { return peer_port_of_fd(g_p.get_fd ? g_p.get_fd(ssl) : -1); }
+
+}  // namespace
+
+uint16_t peer_port_of_fd(int fd) {
     sockaddr_storage ss{};
     socklen_t len = sizeof(ss);
     if (fd < 0 || getpeername(fd, reinterpret_cast<sockaddr*>(&ss), &len) != 0) return 443;
@@ -177,8 +179,6 @@ uint16_t peer_port(const void* ssl) {
     if (ss.ss_family == AF_INET6) return ntohs(reinterpret_cast<sockaddr_in6*>(&ss)->sin6_port);
     return 443;
 }
-
-}  // namespace
 
 void real_chain_init(int request_fd) {
     g_request_fd = request_fd;

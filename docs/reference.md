@@ -287,7 +287,8 @@ What each stack gets:
 | Java/Kotlin on the platform provider: `HttpsURLConnection`, OkHttp (so Retrofit and React Native), Volley, TrustKit, a hand-written check on `getPeerCertificates()`, the platform `TrustManager` called after the handshake (`X509TrustManagerExtensions`, OkHttp's chain cleaner) | real chain |
 | Flutter (dart:io), other static BoringSSL using the x509 method table | real chain |
 | WebView, Cronet | not yet: Chromium reads the chain in its own code; the `chromium` patch still makes them connect |
-| App-bundled OpenSSL/BoringSSL (exported or static), Conscrypt bundled by the app, Go, Rust, Unity, Mono | not yet; the existing overrides still apply where they exist |
+| OpenSSL/BoringSSL the app ships as shared libraries (`libssl.so` next to libcurl, gRPC or the app's own code): the certificate getters a native pin check calls, `SSL_get_peer_certificate`, `SSL_get1_peer_certificate`, `SSL_get0_peer_certificate`, `SSL_get_peer_cert_chain`, `SSL_get0_verified_chain` | real chain, as X509 objects parsed by the bundled library's own `d2i_X509` |
+| TLS linked statically into the app's library (OpenSSL, or BoringSSL used through its custom-verify API), Conscrypt bundled by the app, Go, Rust, Unity, Mono | not yet; the existing overrides still apply where they exist |
 
 Other limits: engine sockets carry no fd, so their port is assumed to be 443. If the companion cannot reach the
 server, the log says `the companion found no chain` and the proxy's chain stays visible, so the

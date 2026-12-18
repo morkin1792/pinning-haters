@@ -31,6 +31,8 @@ const char* surface_name(SurfaceId id) {
         case SurfaceId::CERT_TRANSPARENCY: return "certificate_transparency";
         case SurfaceId::CHROMIUM: return "chromium";
         case SurfaceId::PIN_REPORTING: return "pin_reporting";
+        case SurfaceId::CRONET_PINS: return "cronet_pins";
+        case SurfaceId::VENDOR_PINNER: return "vendor_pinner";
         case SurfaceId::PEER_CHAIN: return "peer_chain";
         case SurfaceId::HOSTNAME_VERIFIER: return "hostname_verifier";
         case SurfaceId::BUNDLED_TLS: return "bundled_tls";
@@ -106,6 +108,8 @@ uint8_t surface_bit(SurfaceId s) {
         case SurfaceId::CERT_TRANSPARENCY:
         case SurfaceId::CHROMIUM:
         case SurfaceId::PIN_REPORTING:
+        case SurfaceId::CRONET_PINS:
+        case SurfaceId::VENDOR_PINNER:
         case SurfaceId::DART_PINNING:  // the plugin-side Java checks; pure Dart stays a marker
         case SurfaceId::HOSTNAME_VERIFIER: return SURFACE_JAVA_DEX;
         case SurfaceId::BUNDLED_TLS:
@@ -300,6 +304,9 @@ void report_native(const NativeTarget& t, int hooked, bool present, const char* 
         return;
     }
     if (!present) return;
+    // The bundled-TLS getter rows only say "a libssl.so is here"; with real_chain off the conscrypt
+    // row already names the switch, and five more lines per bundled library would bury it.
+    if (t.surface == SurfaceId::PEER_CHAIN && !t.consumer_library && native_target_blocked(t)) return;
     if (const char* why = native_target_blocked(t))
         log::coverage(t.surface, "present=yes reachable=no reason=%s required_tier=%s current_tier=%s target=%s", why,
                       tier_name(t.min_tier), tier_name(g_decision.tier), t.symbol);
@@ -425,7 +432,8 @@ void install(const ipc::Decision& d) {
         if (seen[s]) continue;
         const auto id = static_cast<SurfaceId>(s);
         if (id == SurfaceId::OKHTTP_PINNER || id == SurfaceId::CERT_TRANSPARENCY || id == SurfaceId::CHROMIUM ||
-            id == SurfaceId::PIN_REPORTING || id == SurfaceId::HOSTNAME_VERIFIER)
+            id == SurfaceId::PIN_REPORTING || id == SurfaceId::CRONET_PINS || id == SurfaceId::VENDOR_PINNER ||
+            id == SurfaceId::HOSTNAME_VERIFIER)
             continue;  // reported per DEX
         log::coverage(id, "present=no");
     }

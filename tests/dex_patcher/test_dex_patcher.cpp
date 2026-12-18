@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
 
     // 1. The production table against the fixture: every OkHttp overload patches; hostname
     //    targets patch (the gate is the hook manager's job, not the patcher's); Apache is absent.
-    int okhttp_ok = 0, hostname_ok = 0, apache_absent = 0, reporter_ok = 0;
+    int okhttp_ok = 0, hostname_ok = 0, absent = 0, reporter_ok = 0, cronet_ok = 0;
     for (size_t i = 0; i < kJavaTargetCount; i++) {
         const JavaTarget& t = kJavaTargets[i];
         const bool present = class_present(v, t);
@@ -98,6 +98,10 @@ int main(int argc, char** argv) {
             const bool in_fixture = strcmp(t.class_descriptor, "Lorg/conscrypt/ConscryptEngine;") == 0;
             CHECK(present == in_fixture);
             CHECK(r == (in_fixture ? PatchResult::OK : PatchResult::CLASS_ABSENT));
+        } else if (t.surface == SurfaceId::CRONET_PINS) {
+            CHECK(present);
+            CHECK(r == PatchResult::OK);
+            cronet_ok++;
         } else if (t.surface == SurfaceId::PIN_REPORTING) {
             CHECK(present);
             CHECK(r == PatchResult::OK);
@@ -112,12 +116,13 @@ int main(int argc, char** argv) {
         } else {
             CHECK(!present);
             CHECK(r == PatchResult::CLASS_ABSENT);
-            apache_absent++;
+            absent++;
         }
     }
-    CHECK(okhttp_ok == 4);
+    CHECK(okhttp_ok == 6);  // four okhttp3 overloads, two com.squareup.okhttp
     CHECK(hostname_ok == 2);
-    CHECK(apache_absent == 4);
+    CHECK(absent == 12);  // Apache (4), OkHttp 2 hostname verifier (2), Worklight (6): not in the fixture
+    CHECK(cronet_ok == 2);
     CHECK(reporter_ok == 1);
 
     // 1b. The interceptor pass-through: bytes are the 11-unit template with the DEX's own method ids
@@ -260,6 +265,11 @@ int main(int argc, char** argv) {
         size_t prefix;
         if (t.replacement == ReplacementKind::RETURN_VOID) {
             CHECK(insns[0] == RETURN_VOID_UNIT);
+            prefix = 1;
+        } else if (t.replacement == ReplacementKind::RETURN_THIS) {
+            // return-object on the register holding `this`: the first of the incoming arguments.
+            CHECK(after->ins_size >= 1);
+            CHECK(insns[0] == unit_11x(OPCODE_RETURN_OBJECT, static_cast<uint8_t>(after->registers_size - after->ins_size)));
             prefix = 1;
         } else if (t.replacement == ReplacementKind::RETURN_FALSE) {
             CHECK(insns[0] == CONST4_V0_0_UNIT && insns[1] == RETURN_V0_UNIT);

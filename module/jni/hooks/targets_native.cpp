@@ -90,6 +90,20 @@ const NativeTarget kNativeTargets[] = {
     {"libcrypto.so", "X509_verify_cert", nullptr, FN(tls::x509_verify_cert), &tls::orig_x509_verify_cert,
      GOT_IN_CONSUMER, Tier::MAX, SurfaceId::BUNDLED_TLS, "X509_verify_cert → 1"},
 
+    // real_chain for app-bundled TLS with exported symbols: the getters a native pin check calls
+    // after the handshake (libcurl's pinned public key, an app's own comparison). Same slots, same
+    // primitive as the rows above; the replacements return X509 objects parsed from the real chain by
+    // the provider's own d2i_X509. See tls/bundled_chain.cpp.
+#define CHAIN_ROW(sym, fn, what)                                                                             \
+    {"libssl.so", sym, nullptr, FN(tls::fn), &tls::orig_##fn, GOT_IN_CONSUMER, Tier::MAX, SurfaceId::PEER_CHAIN, \
+     "bundled TLS " what " → the real server's", nullptr, nullptr, true}
+    CHAIN_ROW("SSL_get_peer_certificate", bundled_get_peer_certificate, "peer certificate"),
+    CHAIN_ROW("SSL_get1_peer_certificate", bundled_get1_peer_certificate, "peer certificate (OpenSSL 3)"),
+    CHAIN_ROW("SSL_get0_peer_certificate", bundled_get0_peer_certificate, "borrowed peer certificate (OpenSSL 3)"),
+    CHAIN_ROW("SSL_get_peer_cert_chain", bundled_get_peer_cert_chain, "peer chain"),
+    CHAIN_ROW("SSL_get0_verified_chain", bundled_get0_verified_chain, "verified chain"),
+#undef CHAIN_ROW
+
     // ---- C: no symbol to resolve. The locator finds BoringSSL's ssl_crypto_x509_method table and
     //      the write is a RELRO pointer swap: a data page in an app-private library, the same class
     //      as the bundled-TLS GOT edges above, so it is `max` (owner decision, 2026-10-25). The
@@ -119,7 +133,7 @@ const RuntimeMarker kRuntimeMarkers[] = {
      "Dart AOT snapshot; a pure-Dart peerCertificate comparison would live here and no hook reaches it: set real_chain for the package. Plugin-based checks (http_certificate_pinning, ssl_pinning_plugin) are Java and are patched when present"},
     {"libil2cpp.so", SurfaceId::UNITY_IL2CPP, Tier::COMPAT, "C# CertificateHandler / manual chain walks compiled by IL2CPP"},
     {"libmonosgen-2.0.so", SurfaceId::XAMARIN_MONO, Tier::COMPAT, "ServerCertificateValidationCallback lives in Mono assemblies"},
-    {"libcronet.*", SurfaceId::CRONET, Tier::BALANCED, "Cronet statically links BoringSSL; pin APIs are compat/Phase 2"},
+    {"libcronet.*", SurfaceId::CRONET, Tier::BALANCED, "Cronet statically links BoringSSL; its Java verifier and pin APIs are patched in the DEX (chromium, cronet_pins)"},
     // Stacks that live in a library named after the app, found by a string they always carry.
     {"<app-private library>", SurfaceId::GO_TLS, Tier::COMPAT,
      "Go crypto/tls statically linked (gomobile); verification and any VerifyPeerCertificate pin run inside Go code, no hook reaches them",

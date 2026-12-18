@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// pinning-haters — Zygisk-based TLS certificate pinning bypass for Android.
+// Copyright (C) 2026 morkin1792 and contributors.
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the
+// GNU General Public License as published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version. This program is distributed WITHOUT ANY WARRANTY;
+// see <https://www.gnu.org/licenses/> for details.
+#include <dlfcn.h>
+#include <pthread.h>
+
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "../got/got_hook.h"
+#include "../log/log.h"
+#include "peer_chain.h"
+#include "tls_hooks.h"
+
+// real_chain for an OpenSSL/BoringSSL the app ships as shared libraries. Native code that pins by
+// hand (libcurl's CURLOPT_PINNEDPUBLICKEY, an app's own comparison) asks libssl for the peer's
+// certificate after the handshake, through an import slot in the *calling* library. Those slots are
+// rewritten like every other bundled-TLS edge; the replacements return X509 objects parsed from
+// the real server's chain. The objects are made by the provider's own d2i_X509, found through the
+// provider's exports and imports, so they are native to whichever OpenSSL or BoringSSL build the app
+// carries. A library that links its TLS statically has no such slot and is not reached here.
+namespace ph::tls {
+
+void* orig_bundled_get_peer_certificate = nullptr;
+void* orig_bundled_get1_peer_certificate = nullptr;
+void* orig_bundled_get0_peer_certificate = nullptr;
+void* orig_bundled_get_peer_cert_chain = nullptr;
+void* orig_bundled_get0_verified_chain = nullptr;
+
+namespace {
+
+constexpr int TLSEXT_NAMETYPE_host_name = 0;
+
+// One bundled TLS build: libssl's getters and the libcrypto it links against.
+struct Provider {
+    uintptr_t ssl_bias;
+    const char* (*get_servername)(const void* ssl, int type);
+    int (*get_fd)(const void* ssl);
+    void* (*d2i_x509)(void** out, const uint8_t** in, long len);
+    void (*x509_free)(void* x509);
+    void* (*sk_new_null)();
+    size_t (*sk_push)(void* sk, void* p);  // int in OpenSSL, size_t in BoringSSL; the result is not used
+};
+struct Objects {
+    void* leaf;   // X509*, borrowed by callers of the get0 getter
+    void* stack;  // STACK_OF(X509)*, leaf first
+};
+
+pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+std::vector<Provider*>* g_providers = nullptr;                                       // tiny; never shrinks
+std::map<std::pair<const RealChain*, const Provider*>, Objects>* g_objects = nullptr;  // immortal
+
+bool library_of(const void* addr, got::Library* out) {
+    Dl_info info{};
+    return dladdr(addr, &info) && info.dli_fname && got::find_library(info.dli_fname, out);
+}
+
+template <typename F>
+void export_of(const got::Library& lib, const char* a, const char* b, F* out) {
+    uintptr_t p = got::find_export(lib, a);
+    if (!p && b) p = got::find_export(lib, b);
+    *out = reinterpret_cast<F>(p);
+}
+
+// Called with g_lock held. `getter` is the original of one of the hooked getters: an address
+// inside the app's libssl.
+const Provider* provider_for(void* getter) {
+    got::Library ssl;
+    if (!library_of(getter, &ssl)) return nullptr;
+    if (!g_providers) g_providers = new std::vector<Provider*>();
+    for (const Provider* p : *g_providers)
+        if (p->ssl_bias == ssl.bias) return p->d2i_x509 ? p : nullptr;
+    auto* p = new Provider{};
+    p->ssl_bias = ssl.bias;
+    g_providers->push_back(p);  // remembered even when unusable, so the search runs once
+    export_of(ssl, "SSL_get_servername", nullptr, &p->get_servername);
+    export_of(ssl, "SSL_get_fd", nullptr, &p->get_fd);
+    // libcrypto is whichever library libssl takes X509_free from; one library when they are merged.
+    got::Library crypto = ssl;
+    if (void** slot = got::find_slot(ssl, "X509_free"); slot && *slot) library_of(*slot, &crypto);
+    export_of(crypto, "X509_free", nullptr, &p->x509_free);
+    export_of(crypto, "OPENSSL_sk_new_null", "sk_new_null", &p->sk_new_null);
+    export_of(crypto, "OPENSSL_sk_push", "sk_push", &p->sk_push);
+    decltype(p->d2i_x509) d2i;
+    export_of(crypto, "d2i_X509", nullptr, &d2i);
+    if (p->get_servername && p->x509_free && p->sk_new_null && p->sk_push) p->d2i_x509 = d2i;
+    if (!p->d2i_x509) PH_LOGW("[peer_chain] %s: bundled TLS lacks an export the chain swap needs; left as served", ssl.path);
+    return p->d2i_x509 ? p : nullptr;
+}
+
+void* parse(const Provider& p, const std::string& der) {
+    const auto* in = reinterpret_cast<const uint8_t*>(der.data());
+    return p.d2i_x509(nullptr, &in, static_cast<long>(der.size()));
+}
+
+// The provider and the real chain for this connection, or false: hand back what libssl served.
+bool resolve(void* getter, const void* ssl, const Provider** provider, const RealChain** chain) {
+    pthread_mutex_lock(&g_lock);
+    const Provider* p = provider_for(getter);
+    pthread_mutex_unlock(&g_lock);
+    if (!p) return false;
+    const char* host = p->get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+    if (!host) return false;
+    const RealChain* c = real_chain_for(host, peer_port_of_fd(p->get_fd ? p->get_fd(ssl) : -1));
+    if (!c) return false;
+    *provider = p;
+    *chain = c;
+    return true;
+}
+
+Objects objects_for(const Provider* p, const RealChain* chain) {
+    pthread_mutex_lock(&g_lock);
+    if (!g_objects) g_objects = new std::map<std::pair<const RealChain*, const Provider*>, Objects>();
+    Objects& o = (*g_objects)[{chain, p}];
+    if (!o.leaf) {
+        o.leaf = parse(*p, chain->ders[0]);
+        o.stack = p->sk_new_null();
+        for (const std::string& der : chain->ders)
+            if (void* x = o.stack ? parse(*p, der) : nullptr) p->sk_push(o.stack, x);
+    }
+    const Objects out = o;
+    pthread_mutex_unlock(&g_lock);
+    return out;
+}
+
+using Getter = void* (*)(const void* ssl);
+
+// SSL_get_peer_certificate / SSL_get1_peer_certificate: the caller owns the result.
+void* owned_leaf(void* orig, const void* ssl) {
+    void* served = reinterpret_cast<Getter>(orig)(ssl);
+    const Provider* p;
+    const RealChain* chain;
+    if (!served || !resolve(orig, ssl, &p, &chain)) return served;
+    void* real = parse(*p, chain->ders[0]);
+    if (!real) return served;
+    p->x509_free(served);
+    PH_LOGD("[peer_chain] bundled TLS: peer certificate replaced by the real leaf");
+    return real;
+}
+
+// The get0 forms: the caller borrows. `stack` selects the chain over the leaf.
+void* borrowed(void* orig, const void* ssl, bool stack) {
+    void* served = reinterpret_cast<Getter>(orig)(ssl);
+    const Provider* p;
+    const RealChain* chain;
+    if (!served || !resolve(orig, ssl, &p, &chain)) return served;
+    const Objects o = objects_for(p, chain);
+    void* real = stack ? o.stack : o.leaf;
+    return real ? real : served;
+}
+
+}  // namespace
+
+void* bundled_get_peer_certificate(const void* ssl) { return owned_leaf(orig_bundled_get_peer_certificate, ssl); }
+void* bundled_get1_peer_certificate(const void* ssl) { return owned_leaf(orig_bundled_get1_peer_certificate, ssl); }
+void* bundled_get0_peer_certificate(const void* ssl) { return borrowed(orig_bundled_get0_peer_certificate, ssl, false); }
+void* bundled_get_peer_cert_chain(const void* ssl) { return borrowed(orig_bundled_get_peer_cert_chain, ssl, true); }
+void* bundled_get0_verified_chain(const void* ssl) { return borrowed(orig_bundled_get0_verified_chain, ssl, true); }
+
+}  // namespace ph::tls

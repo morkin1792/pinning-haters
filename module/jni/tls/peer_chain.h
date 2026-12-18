@@ -8,6 +8,8 @@
 // see <https://www.gnu.org/licenses/> for details.
 #pragma once
 
+#include <stdint.h>
+
 #include <string>
 #include <vector>
 
@@ -16,4 +18,7 @@ namespace ph::tls {
 struct RealChain {
     std::vector<std::string> ders;  // DER, leaf first
 };
+// The remote port of a connected socket, 443 when there is none (engine sockets, BIO pairs). The
+// per-package redirect is DNAT, so a redirected socket still reports the server's own port.
+uint16_t peer_port_of_fd(int fd);
 }  // namespace ph::tls

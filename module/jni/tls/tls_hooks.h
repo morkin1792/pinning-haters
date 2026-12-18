@@ -37,6 +37,18 @@ const RealChain* real_chain_for(const char* host, uint16_t port);
 // real_chain for statically linked BoringSSL: replaces SSL_X509_METHOD::session_cache_objects
 // (tls/static_chain.cpp). Installed by the boringssl_table backend next to its verify slot.
 bool static_session_cache_objects(void* session);
+// real_chain for an OpenSSL/BoringSSL the app ships as shared libraries (tls/bundled_chain.cpp):
+// the certificate getters a native pin check calls, hooked in the calling library.
+extern void* orig_bundled_get_peer_certificate;
+extern void* orig_bundled_get1_peer_certificate;
+extern void* orig_bundled_get0_peer_certificate;
+extern void* orig_bundled_get_peer_cert_chain;
+extern void* orig_bundled_get0_verified_chain;
+void* bundled_get_peer_certificate(const void* ssl);
+void* bundled_get1_peer_certificate(const void* ssl);
+void* bundled_get0_peer_certificate(const void* ssl);
+void* bundled_get_peer_cert_chain(const void* ssl);
+void* bundled_get0_verified_chain(const void* ssl);
 
 // --- App-bundled BoringSSL / OpenSSL with exported symbols. ---
 extern void* orig_ssl_ctx_set_verify;

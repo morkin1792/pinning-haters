@@ -30,6 +30,7 @@ add_library(pinning_haters SHARED
     tls/peer_chain.cpp
     tls/chain_swap.cpp
     tls/static_chain.cpp
+    tls/bundled_chain.cpp
     companion_chain.cpp
     tls/bundled_tls.cpp
     tls/boringssl_table.cpp

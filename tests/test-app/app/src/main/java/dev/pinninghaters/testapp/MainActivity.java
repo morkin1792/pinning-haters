@@ -44,7 +44,7 @@ public final class MainActivity extends Activity {
                 StringBuilder sb = new StringBuilder();
                 for (String line : new String[] {Checks.customTrustManager(), Checks.nscPins(), Checks.okhttpPinner(),
                                                  Checks.okhttpRealPins(), Checks.untrustedChain(), Checks.postHandshakeDigest(),
-                                                 StaticOpenSslCheck.run()}) {
+                                                 StaticOpenSslCheck.run(), DynamicOpenSslCheck.run()}) {
                     Log.i(TAG, line);
                     sb.append(line).append("\n\n");
                 }
