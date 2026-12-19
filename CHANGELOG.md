@@ -18,6 +18,14 @@ All notable changes to pinning-haters are recorded here. The format follows
   (`tests/test-app/mtls/serve.sh`). Verified on Android 11.
 - WebUI: a hint, with a one-tap fix, when a targeted app can open web logins in a browser that is
   not targeted; a switch for the client-certificate export.
+- Unity IL2CPP games: C# pinning through a `CertificateHandler` is turned off (`unity_il2cpp`, surface
+  `foreign_runtime`, now on by default and in the WebUI as "Game engines"). Every handler's verdict
+  goes through one method of the base class, `ValidateCertificateNative`; its code pointer in the
+  runtime's metadata is swapped once the runtime is up, found through libil2cpp's exported
+  reflection API with no names of any game. Data only, no attaching to the runtime. New Unity
+  fixture (`tests/unity-app`) and two matrix rows; verified on Android 11 with Unity 6000.7 (the
+  pinned request fails with the surface off and passes with it on); a Unity 2021.3 game is patched
+  and keeps running.
 - `packages.<pkg>.trust_proxy_ca` (automatic): for stacks that read the system CA files themselves
   (Unity, Go), the proxy's CA joins the system CA folders as that app sees them, through a `tmpfs` in
   its own mount namespace, before any app code runs. The CA is read from the proxy itself, so there

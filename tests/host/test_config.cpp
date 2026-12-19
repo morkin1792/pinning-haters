@@ -32,7 +32,7 @@ int main(int argc, char** argv) {
     CHECK(cfg.packages["com.example.ignoresproxy"].redirect == "192.168.1.10:8081");
     CHECK(cfg.packages["com.example.targetapp"].redirect.empty());
     CHECK(!cfg.relax_hostname_verification);
-    CHECK(cfg.surfaces == (SURFACE_PLATFORM_TLS | SURFACE_JAVA_DEX | SURFACE_BUNDLED_TLS));
+    CHECK(cfg.surfaces == (SURFACE_PLATFORM_TLS | SURFACE_JAVA_DEX | SURFACE_BUNDLED_TLS | SURFACE_FOREIGN_RUNTIME));
     CHECK(cfg.evict_oat && cfg.stat_hook_fallback);
     CHECK(!cfg.log_enabled && !cfg.log_verbose);
 

@@ -1535,3 +1535,25 @@ What was built, and why each part is the way it is:
 - Testing it needs the proxy CA *absent* from the system folder. The companion lives in the init
   mount namespace, so hiding the CA from it hides it from the whole phone; that is the realistic
   case and was done with a bind mount, then undone.
+
+### Unity C# pinning: one MethodInfo of the base class, no attaching (2026-12-19)
+
+Every `CertificateHandler` verdict goes through `CertificateHandler.ValidateCertificateNative(byte[])`,
+a non-virtual base-class method that libunity invokes through its MethodInfo and that forwards to the
+game's virtual `ValidateCertificate` (generated code: `VirtualFuncInvoker1::Invoke(5, ...)`). So the
+fix is one pointer, not one per subclass: the MethodInfo's first word (`methodPointer`) is pointed at a
+function returning true. Measured with the fixture: the pinned request fails with the surface off and
+passes with it on, and nothing else changes.
+
+How it is found, and why:
+- libil2cpp's exported reflection API (`il2cpp_domain_get_assemblies`, `il2cpp_assembly_get_image`,
+  `il2cpp_class_from_name`, `il2cpp_class_get_method_from_name`), resolved with `got::find_export`.
+  No game names, no `global-metadata.dat` parsing.
+- A short-lived detached thread, started when `libil2cpp.so` loads, waits for `il2cpp_get_corlib()`
+  (a static the runtime fills during init) and then does the lookups. Measured: 340–640 ms after load.
+- **Never `il2cpp_domain_get` or `il2cpp_thread_attach`.** Called before the runtime creates its
+  domain, `il2cpp_domain_get` allocates it through the GC, which aborts on a thread it does not know
+  (seen on device, SIGABRT in that call). The assembly list ignores its domain argument, and the
+  metadata lookups allocate with malloc, so no attach is needed; an attached thread would also be
+  visible to the runtime.
+- Surface `foreign_runtime` is now on by default: what it gates is a data write, like the RELRO swaps.

@@ -128,7 +128,7 @@ The complete schema is `examples/config.example.json`:
     "platform_tls": true,
     "java_dex": true,
     "bundled_tls": true,
-    "foreign_runtime": false
+    "foreign_runtime": true
   },
   "aot": {
     "evict_oat": true,
@@ -158,7 +158,7 @@ The complete schema is `examples/config.example.json`:
 | `surfaces.platform_tls` | bool | `true` | The conscrypt `custom_verify` wrap. |
 | `surfaces.java_dex` | bool | `true` | DEX patching at verification time. `okhttp_pinner` and `hostname_verifier` depend on it. |
 | `surfaces.bundled_tls` | bool | `true` | GOT hooks for app-shipped `libssl`/`libcrypto` consumers, and the Flutter `libflutter.so` pointer swap. |
-| `surfaces.foreign_runtime` | bool | `false` | IL2CPP and Mono targets. Nothing is installable here in v0.2.0; those targets have no backend yet (Phase 2). Flutter pin plugins are Java and live under `java_dex`. |
+| `surfaces.foreign_runtime` | bool | `true` | Runtimes that are not Java: Unity IL2CPP (`unity_il2cpp`: every `CertificateHandler` accepts). Mono has no backend yet. Flutter pin plugins are Java and live under `java_dex`. |
 | `aot.evict_oat` | bool | `true` | The companion deletes the package's oat artifacts before replying. Required for the DEX path to work across `bg-dexopt`; see [known-limitations.md](known-limitations.md) for the startup cost. |
 | `aot.stat_hook_fallback` | bool | `true` | In-process GOT hooks on the `stat`/`open`/`access` imports of ART's libraries return `ENOENT` for oat artifacts under `/data`. Covers read-only paths, unusual layouts and DEX opened mid-run. |
 | `hide.self_remap` | bool | `true` | After hooking, re-map this module's own pages into anonymous memory so `/proc/self/maps` no longer shows its path. Same addresses. Then the same for every private mapping of a file under `/data/adb/` (Zygisk Next's `libzygisk.so`, which stays mapped by path in a process where a module stays loaded). See [threat-model.md](threat-model.md). |

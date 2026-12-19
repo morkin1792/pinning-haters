@@ -43,7 +43,7 @@ struct Config {
     // "a.b.c.d:port" of an HTTP proxy (CONNECT) the companion fetches real chains through, for a phone
     // that does not reach the servers itself; empty → it connects directly.
     std::string real_chain_proxy;
-    uint8_t surfaces = SURFACE_PLATFORM_TLS | SURFACE_JAVA_DEX | SURFACE_BUNDLED_TLS;
+    uint8_t surfaces = SURFACE_PLATFORM_TLS | SURFACE_JAVA_DEX | SURFACE_BUNDLED_TLS | SURFACE_FOREIGN_RUNTIME;
     bool evict_oat = true;
     bool stat_hook_fallback = true;
     bool self_remap = true;

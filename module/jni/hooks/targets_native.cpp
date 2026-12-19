@@ -11,6 +11,7 @@
 #include "../tls/boringssl_table.h"
 #include "../tls/openssl_table.h"
 #include "../tls/tls_hooks.h"
+#include "../tls/unity_il2cpp.h"
 #include "hook_manager.h"
 #include "targets.h"
 
@@ -127,6 +128,10 @@ const NativeTarget kNativeTargets[] = {
     {"<app-private library>", "ssl_connect", nullptr, nullptr, nullptr, PATTERN, Tier::MAX, SurfaceId::STATIC_OPENSSL,
      "statically linked OpenSSL in an app-private library (SSL_METHOD table)", &openssl_table::install,
      PH_CHROMIUM_LIBS "|libflutter.so"},
+    // Unity IL2CPP: every CertificateHandler's verdict goes through one MethodInfo of the base class;
+    // its code pointer (heap data) is swapped once the runtime is up. tls/unity_il2cpp.h.
+    {"libil2cpp.so", "CertificateHandler.ValidateCertificateNative", "libil2cpp.so", nullptr, nullptr, PATTERN, Tier::MAX,
+     SurfaceId::UNITY_IL2CPP, "Unity C# CertificateHandler (IL2CPP MethodInfo code pointer)", &unity_il2cpp::install},
 };
 const size_t kNativeTargetCount = sizeof(kNativeTargets) / sizeof(kNativeTargets[0]);
 
@@ -136,7 +141,6 @@ const size_t kNativeTargetCount = sizeof(kNativeTargets) / sizeof(kNativeTargets
 const RuntimeMarker kRuntimeMarkers[] = {
     {"libapp.so", SurfaceId::DART_PINNING, Tier::COMPAT,
      "Dart AOT snapshot; a pure-Dart peerCertificate comparison would live here and no hook reaches it: set real_chain for the package. Plugin-based checks (http_certificate_pinning, ssl_pinning_plugin) are Java and are patched when present"},
-    {"libil2cpp.so", SurfaceId::UNITY_IL2CPP, Tier::COMPAT, "C# CertificateHandler / manual chain walks compiled by IL2CPP"},
     {"libmonosgen-2.0.so", SurfaceId::XAMARIN_MONO, Tier::COMPAT, "ServerCertificateValidationCallback lives in Mono assemblies"},
     {"libcronet.*", SurfaceId::CRONET, Tier::BALANCED, "Cronet statically links BoringSSL; its Java verifier and pin APIs are patched in the DEX (chromium, cronet_pins)"},
     // Stacks that live in a library named after the app, found by a string they always carry.

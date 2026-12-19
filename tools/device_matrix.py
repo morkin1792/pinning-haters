@@ -8,7 +8,8 @@ root manager): it needs no knowledge of the module, only adb, the module install
 APKs. A cell that differs from the expectation is the finding.
 
     PH_DEVICE=<adb serial> tools/device_matrix.py [--proxy <ip:port>] [--fetch-proxy <ip:port>] [--out results.md]
-        [--testapp tests/test-app/build-manual/app-debug.apk] [--flutterapp <apk>] [--pin <unlock pin>]
+        [--testapp tests/test-app/build-manual/app-debug.apk] [--flutterapp <apk>] [--unityapp <apk>]
+        [--pin <unlock pin>]
 
 Scenarios for the test app (dev.pinninghaters.testapp):
   untargeted          the package is not in the config; the app talks straight to the servers
@@ -41,6 +42,7 @@ import time
 
 TESTAPP = "dev.pinninghaters.testapp"
 FLUTTER = "dev.pinninghaters.flutterapp"
+UNITY = "dev.pinninghaters.unityapp"
 CONFIG = "/data/adb/pinning_haters/config.json"
 P, F, S = "PASS", "FAIL", "SKIP"
 
@@ -61,6 +63,8 @@ EXPECT = {
     "webview":               (F, P, P, P),
     "dart_post_handshake":   (None, None, F, P),
     "dart_bad_cert_callback": (None, None, P, P),
+    "unity_system_trust":    (P, P, P, P),
+    "unity_cert_handler":    (F, P, P, P),
 }
 SCENARIOS = ["untargeted", "targeted", "proxy", "proxy+real_chain"]
 NEEDS_DIRECT = {"untargeted", "targeted", "proxy+real_chain"}
@@ -146,6 +150,17 @@ def run_flutter(phone, wait=45):
     return verdicts
 
 
+def run_unity(phone, wait=60):
+    phone.sh("logcat -c; cd /; am force-stop %s; monkey -p %s -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1" % (UNITY, UNITY))
+    verdicts = {}
+    deadline = time.time() + wait
+    while time.time() < deadline and len(verdicts) < 2:
+        time.sleep(4)
+        verdicts = dict(re.findall(r"PH_UNITY ([a-z_]+) (PASS|FAIL)", phone.sh("logcat -d -s Unity:I")))
+    phone.sh("am force-stop " + UNITY)
+    return verdicts
+
+
 def coverage(phone, package):
     newest = phone.su("ls -t /data/adb/pinning_haters/log/ | grep '^%s-' | head -1" % package).strip()
     if not newest:
@@ -164,7 +179,7 @@ def scenario_config(base, scenario, proxy, fetch_proxy):
     cfg.setdefault("log", {})["enabled"] = True
     if fetch_proxy:
         cfg["real_chain_proxy"] = fetch_proxy
-    for package in (TESTAPP, FLUTTER):
+    for package in (TESTAPP, FLUTTER, UNITY):
         cfg["packages"].pop(package, None)
         if scenario == "untargeted":
             continue
@@ -185,6 +200,7 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--testapp")
     ap.add_argument("--flutterapp")
+    ap.add_argument("--unityapp")
     ap.add_argument("--pin")
     args = ap.parse_args()
     serial = os.environ.get("PH_DEVICE")
@@ -195,14 +211,14 @@ def main():
         sys.exit("adb does not see %s as an authorised device" % serial)
 
     phone.sh("svc power stayon true; input keyevent KEYCODE_WAKEUP; sleep 1; input keyevent 82" + ("; input text %s; input keyevent 66" % args.pin if args.pin else ""))
-    for apk in (args.testapp, args.flutterapp):
+    for apk in (args.testapp, args.flutterapp, args.unityapp):
         if apk:
             phone.adb("install", "-r", apk, timeout=300)
     model = phone.sh("getprop ro.product.model").strip()
     release = phone.sh("getprop ro.build.version.release").strip()
     api = phone.sh("getprop ro.build.version.sdk").strip()
     version = phone.su("sed -n s/^version=//p /data/adb/modules/pinning_haters/module.prop").strip() or "module not installed"
-    have_test, have_flutter = phone.installed(TESTAPP), phone.installed(FLUTTER)
+    have_test, have_flutter, have_unity = phone.installed(TESTAPP), phone.installed(FLUTTER), phone.installed(UNITY)
     direct = phone.direct_internet()
     proxy_ok = bool(args.proxy) and phone.reaches(args.proxy)
     fetch_ok = bool(args.fetch_proxy) and phone.reaches(args.fetch_proxy)
@@ -231,6 +247,10 @@ def main():
                 verdicts.update(run_flutter(phone))
                 if scenario != "untargeted":
                     cover[scenario] = sorted(set(cover.get(scenario, []) + coverage(phone, FLUTTER)))
+            if have_unity:
+                verdicts.update(run_unity(phone))
+                if scenario != "untargeted":
+                    cover[scenario] = sorted(set(cover.get(scenario, []) + coverage(phone, UNITY)))
             results[scenario] = verdicts
     finally:
         phone.write_config(original)
@@ -245,6 +265,8 @@ def main():
         out.append("The test app is not installed (--testapp).")
     if not have_flutter:
         out.append("The Flutter fixture is not installed (--flutterapp); its two checks are missing below.")
+    if not have_unity:
+        out.append("The Unity fixture is not installed (--unityapp); its two checks are missing below.")
     out += ["", "| check | " + " | ".join(SCENARIOS) + " |", "|---|" + "---|" * len(SCENARIOS)]
     mismatches = 0
     for check, expected in EXPECT.items():

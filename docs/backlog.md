@@ -5,23 +5,34 @@ would give, what it would cost, and what has to be decided or found out first. N
 promise. Things that are built and waiting for a device are in
 [device-matrix.md](device-matrix.md#pending-checks), not here.
 
-## 0. Unity without the mount, and Unity's own C# pinning
+## 0. What a detector still sees: anonymous executable memory
 
-`trust_proxy_ca` (built) answers Unity's trust with a mount. Two follow-ups, both generic to Unity
-IL2CPP games:
+Measured on 2026-12-19 with Duck Detector (nightly 2585caaf), the app's full report exported
+untargeted twice and targeted twice: the only finding the module adds is **Memory: 2 high-risk
+signals, "Anonymous executable code"**, the two text regions `hide.self_remap` re-mapped (ours,
+about 420 KiB, and the Zygisk host's, about 1.2 MiB). Its function-hook scan (GOT and inline),
+FD-backed code, loader visibility, Zygisk heuristics, mounts and threads come out the same as
+untargeted. Everything else it reports (bootloader, mounts, SELinux, root manager) is the device.
 
-- **Quiet variant.** UnityTLS is called through a table of function pointers that `libunity.so` hands
-  to IL2CPP (`il2cpp_unity_install_unitytls_interface`) and to its internal curl
-  (`Curl_unitytls_set_interface`). Swapping its certificate-verification entries is the Flutter
-  technique again: no CA, no mount. The table has no symbol and its layout follows Mono's
-  `UnityTls.cs` per Unity version; locating it is the work.
-- **C# pinning.** A game that overrides `CertificateHandler.ValidateCertificate` compares the
-  certificate in managed code. `libil2cpp.so` exports its own reflection API (`il2cpp_domain_get`,
-  `il2cpp_class_from_name`, `il2cpp_class_get_parent`, `il2cpp_class_get_methods`): every class
-  deriving from `UnityEngine.Networking.CertificateHandler` can be found by walking the loaded
-  assemblies, and the method pointer of its override (and its vtable slot) swapped for one that
-  returns true. The same reaches Mono's own `ChainValidationHelper` for `HttpClient` and
-  `ServicePointManager` callbacks. Data-only, no names of any one game; needs a Unity-built fixture.
+Options, none taken yet:
+- **Look like ART's JIT cache.** Duck exempts executable regions named like ART's code cache
+  (`[anon:dalvik-jit-code-cache]`, `/memfd:jit-cache`); naming ours that way (`prctl(PR_SET_VMA,
+  PR_SET_VMA_ANON_NAME)`) would pass that check today. It is mimicry: Duck already counts JIT
+  cache inodes and Android 10's anonymous zygote cache, so this is the kind of race the module
+  avoids.
+- **Fewer regions.** The host's region exists because our library stays loaded; whether Zygisk Next
+  still needs its own text after specialization decides whether it can go.
+- **No resident code.** Every hook points into our code, so this means no hooks; not an option.
+
+## 0b. Unity without the mount
+
+`trust_proxy_ca` (built) answers Unity's trust with a mount. UnityTLS is called through a table of
+function pointers that `libunity.so` hands to IL2CPP (`il2cpp_unity_install_unitytls_interface`)
+and to its internal curl (`Curl_unitytls_set_interface`). Swapping its certificate-verification
+entries is the Flutter technique again: no CA, no mount. The table has no symbol and its layout
+follows Mono's `UnityTls.cs` per Unity version; locating it is the work. The same chokepoint idea
+that `unity_il2cpp` uses (one base-class method) reaches Mono's own `ChainValidationHelper` for
+`HttpClient` and `ServicePointManager` callbacks.
 
 ## 1. Plaintext tap: read and replace the data before it is encrypted
 

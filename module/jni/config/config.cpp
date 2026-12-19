@@ -140,7 +140,7 @@ bool parse(const std::string& text, Config* out) {
         set_surface(&out->surfaces, SURFACE_PLATFORM_TLS, get_bool(*s, "platform_tls", true, out));
         set_surface(&out->surfaces, SURFACE_JAVA_DEX, get_bool(*s, "java_dex", true, out));
         set_surface(&out->surfaces, SURFACE_BUNDLED_TLS, get_bool(*s, "bundled_tls", true, out));
-        set_surface(&out->surfaces, SURFACE_FOREIGN_RUNTIME, get_bool(*s, "foreign_runtime", false, out));
+        set_surface(&out->surfaces, SURFACE_FOREIGN_RUNTIME, get_bool(*s, "foreign_runtime", true, out));
     }
     if (const json* a = field(root, "aot")) {
         out->evict_oat = get_bool(*a, "evict_oat", true, out);
