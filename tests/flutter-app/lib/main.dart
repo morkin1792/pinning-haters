@@ -2,17 +2,14 @@
 // pinning-haters test app: certificate pinning written in Dart, the two ways Flutter apps do it.
 // Both run on dart:io's BoringSSL inside libflutter.so; no Java, no plugin.
 import 'dart:io';
-import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/widgets.dart';
 
 const host = String.fromEnvironment('TEST_HOST', defaultValue: 'example.com');
 // SHA-1 of the real server's leaf certificate (DER), lower-case hex. Servers renew their
-// certificates every few weeks, so the value compiled in by build.sh is only the last resort:
-//   1. a launch route `/pin/<sha1>` (adb: `am start -n ... --es route /pin/<sha1>`), which is how
-//      tools/device_matrix.py passes the value it reads from the workstation;
-//   2. the value "Learn the pin" saved earlier on this phone;
-//   3. the compiled one.
+// certificates every few weeks, so the value compiled in by build.sh is only the last resort. A
+// saved pin wins: the "Learn the pin" button writes it, and tools/device_matrix.py writes the same
+// file as root (code_cache/ph_pin_<host>.txt) with the value it reads from the workstation.
 const compiledPin = String.fromEnvironment('TEST_PIN_SHA1');
 String pin = compiledPin;
 String pinSource = 'compiled in';
@@ -20,18 +17,11 @@ String pinSource = 'compiled in';
 File get _pinFile => File('${Directory.systemTemp.path}/ph_pin_$host.txt');
 
 void loadPin() {
-  final route = PlatformDispatcher.instance.defaultRouteName;
-  final fromRoute = RegExp(r'^/pin/([0-9a-f]{40})$').firstMatch(route);
-  if (fromRoute != null) {
-    pin = fromRoute.group(1)!;
-    pinSource = 'from the launch route';
-    return;
-  }
   try {
     final saved = _pinFile.readAsStringSync().trim();
     if (RegExp(r'^[0-9a-f]{40}$').hasMatch(saved)) {
       pin = saved;
-      pinSource = 'learned on this phone';
+      pinSource = 'saved on this phone';
     }
   } catch (_) {
     // nothing learned yet
@@ -49,7 +39,7 @@ Future<String> learnPin() async {
     final cert = response.certificate;
     if (cert == null) return 'learn FAIL: no certificate on the response';
     pin = hex(cert.sha1);
-    pinSource = 'learned on this phone';
+    pinSource = 'saved on this phone';
     _pinFile.writeAsStringSync(pin);
     return 'learned $pin (issuer ${cert.issuer})';
   } catch (e) {

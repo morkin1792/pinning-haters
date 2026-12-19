@@ -21,8 +21,9 @@ connects directly; `proxy+real_chain` needs it too, for the module's own certifi
 --fetch-proxy names a plain HTTP proxy the phone can reach (it becomes `real_chain_proxy`). What
 cannot run is reported as pending instead of as a failure.
 
-The Flutter fixture is given the test host's current leaf fingerprint at launch, read from this
-machine, so its APK does not go stale when the host renews its certificate.
+The Flutter fixture is given the test host's current leaf fingerprint, read from this machine and
+written into the app's saved-pin file as root, so its APK does not go stale when the host renews its
+certificate.
 
 The mutual-TLS checks need tests/test-app/mtls/serve.sh running on the phone; without it they SKIP.
 The phone's config.json is restored at the end.
@@ -127,9 +128,15 @@ def leaf_sha1(host):
         return None
 
 
-def run_flutter(phone, pin, wait=45):
-    route = " --es route /pin/%s" % pin if pin else ""
-    phone.sh("logcat -c; cd /; am force-stop %s; am start -n %s/.MainActivity%s >/dev/null 2>&1" % (FLUTTER, FLUTTER, route))
+def save_flutter_pin(phone, host, pin):
+    """The file the app's "Learn the pin" writes, owned by the app, so the app reads it as its own."""
+    d = "/data/user/0/%s/code_cache" % FLUTTER
+    phone.su("u=$(stat -c %%u /data/user/0/%s) && mkdir -p %s && echo %s > %s/ph_pin_%s.txt && chown $u:$u %s %s/ph_pin_%s.txt && chmod 600 %s/ph_pin_%s.txt"
+             % (FLUTTER, d, pin, d, host, d, d, host, d, host))
+
+
+def run_flutter(phone, wait=45):
+    phone.sh("logcat -c; cd /; am force-stop %s; am start -n %s/.MainActivity >/dev/null 2>&1" % (FLUTTER, FLUTTER))
     verdicts = {}
     deadline = time.time() + wait
     while time.time() < deadline and len(verdicts) < 2:
@@ -200,6 +207,8 @@ def main():
     proxy_ok = bool(args.proxy) and phone.reaches(args.proxy)
     fetch_ok = bool(args.fetch_proxy) and phone.reaches(args.fetch_proxy)
     flutter_pin = leaf_sha1(args.flutter_host) if have_flutter else None
+    if flutter_pin:
+        save_flutter_pin(phone, args.flutter_host, flutter_pin)
 
     original = phone.read_config()
     results, cover, skipped = {}, {}, {}
@@ -219,7 +228,7 @@ def main():
                 if scenario != "untargeted":
                     cover[scenario] = coverage(phone, TESTAPP)
             if have_flutter:
-                verdicts.update(run_flutter(phone, flutter_pin))
+                verdicts.update(run_flutter(phone))
                 if scenario != "untargeted":
                     cover[scenario] = sorted(set(cover.get(scenario, []) + coverage(phone, FLUTTER)))
             results[scenario] = verdicts
