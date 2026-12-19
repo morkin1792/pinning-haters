@@ -67,6 +67,10 @@ named app) settles.
 | .NET (MAUI, Xamarin) | Expected to work through Android's TLS; no fixture. |
 | Client certificate through a proxy that requests one | Only the direct capture was exercised. |
 | Hiding the host's library on KernelSU, Magisk and Zygisk Next 1.5+ | Verified with Zygisk Next 1.4.5 on APatch only. Magisk maps modules from a memfd, not from `/data/adb`; whether its own library shows a path there is unverified. |
+| Embedded Cronet 143 and later | The fixture uses Cronet 119. A reviewer reports Chromium switching to its own root store and verifier; WebView 157 on the K20 still goes through the patched Java verifier. Build the fixture with a current Cronet. |
+| OkHttp 5.x | The rows and the message anchor match 5.x names in the fixture; no 5.x app tested. |
+| Android 16 and 17 certificate transparency | The wrap overrides the rejection and the real chain carries real embedded SCTs; not seen on 16/17. |
+| Unity on a phone whose proxy CA is only a user CA | Fails today (measured by hiding the CA from one process): backlog entry 0. |
 | `android.net.http.HttpEngine` (Android 14+) | Not covered by any patch: its verifier is part of the system. Needs a design, not a test. |
 
 ## Results

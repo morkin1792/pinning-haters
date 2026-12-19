@@ -5,6 +5,27 @@ would give, what it would cost, and what has to be decided or found out first. N
 promise. Things that are built and waiting for a device are in
 [device-matrix.md](device-matrix.md#pending-checks), not here.
 
+## 0. Per-app trust store (next to build)
+
+**The gap, measured.** Some stacks never ask Android whether a certificate is trusted: they read the
+CA files in `/system/etc/security/cacerts` themselves (`/apex/com.android.conscrypt/cacerts` on
+Android 14 and later) and verify in their own code. Unity's `UnityWebRequest` does this (UnityTLS,
+mbedTLS inside `libunity.so`). On the K20 the proxy CA happens to be in the system directory; hiding
+it from one game's process alone (a bind mount in that process's mount namespace) turned its Unity
+traffic into `Curl error 60: Cert verify failed ... UnityTls error code: 7`, with the module fully
+active. Go, libcurl configured with a CA path, and native OpenSSL pointed at the system directory
+behave the same way. On a phone where the proxy CA is only a user CA, none of them reach the proxy.
+
+**The idea.** Opt-in per package: the companion makes the proxy CA (taken from the user store,
+`/data/misc/user/0/cacerts-added`) appear in the system CA directories *of that app only*, by
+mounting a copy of the directory plus the CA inside the app's own mount namespace, right after
+specialization and before any app code runs. The app process asks for it over the request pipe and
+waits for the answer, so there is no race.
+
+**Cost.** One mount, visible in that app's `/proc/self/mountinfo`; nothing changes for any other app
+or on disk. It gives trust, not unpinning: a Unity `CertificateHandler` that compares keys still
+needs its own answer (entry 6).
+
 ## 1. Plaintext tap: read and replace the data before it is encrypted
 
 **The idea.** Today the module makes the app accept a proxy in the middle of its TLS connection.
@@ -84,6 +105,24 @@ the tables deliberately do not carry. See "Why the recipe system might never be 
 Services delivers. Their verifier is on the boot class path or in another package's code, where the
 DEX patches do not reach. Needs a design (the louder tier, or a per-process view of the trusted
 roots), then a phone that has them.
+
+## 6. Gaps from the external review (2026-12-19)
+
+Three other models were asked what the design misses. What survived checking against the code and
+the device, beyond what is already covered or listed above:
+
+- **Unity `CertificateHandler`** (C# compiled into `libil2cpp.so`): pinning in managed code. The
+  data-only route is the method pointer in IL2CPP's metadata for every override of
+  `ValidateCertificate`; finding them without symbols is the work.
+- **TLS written in Java** (BouncyCastle JSSE, OpenJSSE): the handshake never reaches BoringSSL, so
+  neither the wrap nor the real chain applies. Rare on Android.
+- **libcurl and OpenSSL linked statically into one library**: curl's own pinned-public-key check calls
+  the certificate getters directly; the real chain only reaches the shared-library case.
+- **Encrypted Client Hello**: the outer server name is not the real host, so an invisible proxy cannot
+  route and the real chain has no host to fetch. Not seen in an app yet.
+- Not taken, by the one-vendor rule or because they are not certificate checks: Meta's Fizz verifier,
+  ByteDance's network stack, WeChat MMTLS, Telegram MTProto, WhatsApp Noise (entry 1 is the generic
+  answer for the last three), channel binding and hardware-bound client keys.
 
 ## 5. Smaller items
 
