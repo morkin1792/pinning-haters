@@ -104,6 +104,9 @@ Android 11 device only. Android 12 to 15 and Magisk as a host are untested. The 
 | [docs/coverage.md](docs/coverage.md) | The coverage log: every surface, every reason, what to change. |
 | [docs/stealth-tiers.md](docs/stealth-tiers.md) | `max` / `balanced` / `compat` and the per-package override. |
 | [docs/known-limitations.md](docs/known-limitations.md) | What is not and will not be reached. |
+| [docs/tradeoffs.md](docs/tradeoffs.md) | What each option gives and what it costs, in plain language. |
+| [docs/device-matrix.md](docs/device-matrix.md) | Checking a new phone with the fixture apps; results per device; pending checks. |
+| [docs/backlog.md](docs/backlog.md) | Ideas written down and not scheduled. |
 | [docs/testing.md](docs/testing.md) | Host tests, the manual matrix, the release check. |
 | [docs/architecture.md](docs/architecture.md) | Components, wire protocol, the GOT edges, the DEX path. |
 | [docs/detection-model.md](docs/detection-model.md) | The primitive ranking that decides every hook. |
