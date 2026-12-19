@@ -10,6 +10,9 @@
 
 #include <ctype.h>
 #include <dlfcn.h>
+#include <stdlib.h>
+#include <glob.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
@@ -207,6 +210,169 @@ std::vector<uint8_t> fetch_chain(const std::string& host, uint16_t port, const s
     return out;
 }
 
+// ---- trust_proxy_ca ----------------------------------------------------------------------------
+
+struct X509Api {
+    void* (*d2i_X509)(void** out, const uint8_t** in, long len);
+    void* (*X509_get_subject_name)(const void* x);
+    void* (*X509_get_issuer_name)(const void* x);
+    int (*X509_NAME_cmp)(const void* a, const void* b);
+    unsigned long (*X509_NAME_hash_old)(const void* name);
+    void (*X509_free)(void* x);
+};
+X509Api g_x509{};
+bool g_x509_ok = false;
+pthread_once_t g_x509_once = PTHREAD_ONCE_INIT;
+
+void load_x509() {
+    void* crypto = dlopen("libcrypto.so", RTLD_NOW | RTLD_LOCAL);
+    if (!crypto) return;
+#define LOADX(name) g_x509.name = reinterpret_cast<decltype(g_x509.name)>(dlsym(crypto, #name))
+    LOADX(d2i_X509);
+    LOADX(X509_get_subject_name);
+    LOADX(X509_get_issuer_name);
+    LOADX(X509_NAME_cmp);
+    LOADX(X509_NAME_hash_old);
+    LOADX(X509_free);
+#undef LOADX
+    g_x509_ok = g_x509.d2i_X509 && g_x509.X509_get_subject_name && g_x509.X509_get_issuer_name && g_x509.X509_NAME_cmp &&
+                g_x509.X509_NAME_hash_old && g_x509.X509_free;
+}
+
+// A CA certificate as Android stores it: the file name is the OpenSSL "old" subject hash.
+struct Ca {
+    unsigned long hash;
+    std::vector<uint8_t> der;
+};
+
+// Parses `der`; true and the subject hash when it is a self-signed certificate (a root).
+bool root_hash(const std::vector<uint8_t>& der, unsigned long* hash) {
+    pthread_once(&g_x509_once, load_x509);
+    if (!g_x509_ok) return false;
+    const uint8_t* p = der.data();
+    void* x = g_x509.d2i_X509(nullptr, &p, static_cast<long>(der.size()));
+    if (!x) return false;
+    const void* subject = g_x509.X509_get_subject_name(x);
+    const bool self_signed = g_x509.X509_NAME_cmp(subject, g_x509.X509_get_issuer_name(x)) == 0;
+    *hash = g_x509.X509_NAME_hash_old(subject);
+    g_x509.X509_free(x);
+    return self_signed;
+}
+
+// The interception proxy sends its own CA after the certificate it makes up for the host: a TLS
+// handshake with it, for any name, ends with that CA. Burp, mitmproxy and Caido all do.
+bool ca_from_proxy(const std::string& redirect, Ca* out) {
+    if (redirect.empty()) return false;
+    pthread_once(&g_ssl_once, load_ssl);
+    if (!g_ssl_ok) return false;
+    const size_t colon = redirect.rfind(':');
+    const int fd = connect_to(redirect.substr(0, colon), static_cast<uint16_t>(atoi(redirect.c_str() + colon + 1)), true);
+    if (fd < 0) return false;
+    void* ctx = g_ssl.SSL_CTX_new(g_ssl.TLS_method());
+    void* ssl = ctx ? g_ssl.SSL_new(ctx) : nullptr;
+    bool found = false;
+    if (ssl && g_ssl.SSL_set_tlsext_host_name(ssl, "example.com") == 1 && g_ssl.SSL_set_fd(ssl, fd) == 1 &&
+        g_ssl.SSL_connect(ssl) == 1) {
+        if (const void* sk = g_ssl.SSL_get0_peer_certificates(ssl)) {
+            const size_t n = g_ssl.sk_num(sk);
+            if (n >= 2) {
+                const void* top = g_ssl.sk_value(sk, n - 1);
+                const uint8_t* der = g_ssl.CRYPTO_BUFFER_data(top);
+                out->der.assign(der, der + g_ssl.CRYPTO_BUFFER_len(top));
+                found = root_hash(out->der, &out->hash);
+            }
+        }
+    }
+    if (ssl) g_ssl.SSL_free(ssl);
+    if (ctx) g_ssl.SSL_CTX_free(ctx);
+    close(fd);
+    return found;
+}
+
+// Fallback: the CAs the user installed on the phone (Settings > Security > Install a certificate).
+std::vector<Ca> user_cas() {
+    std::vector<Ca> out;
+    DIR* d = opendir("/data/misc/user/0/cacerts-added");
+    if (!d) return out;
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] == '.') continue;
+        const std::string path = std::string("/data/misc/user/0/cacerts-added/") + e->d_name;
+        FILE* f = fopen(path.c_str(), "rbe");
+        if (!f) continue;
+        Ca ca;
+        uint8_t buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof(buf), f)) > 0 && ca.der.size() < 64 * 1024) ca.der.insert(ca.der.end(), buf, buf + n);
+        fclose(f);
+        if (root_hash(ca.der, &ca.hash)) out.push_back(std::move(ca));  // these files are DER
+    }
+    closedir(d);
+    return out;
+}
+
+std::string base64(const uint8_t* p, size_t n);
+std::string pem_of(const std::vector<uint8_t>& der) {
+    return "-----BEGIN CERTIFICATE-----\n" + base64(der.data(), der.size()) + "-----END CERTIFICATE-----\n";
+}
+
+// The app's own mount namespace gets, over each system CA directory, a tmpfs holding the original
+// files plus the given CAs. A tmpfs line is all /proc/self/mountinfo shows: no path of ours. The
+// originals are staged from the companion's view (the global one) before entering the app's.
+bool install_cas(pid_t pid, const std::string& package, const std::vector<Ca>& cas) {
+    const std::string stage = std::string(config::DIR) + "/ca/" + package;
+    std::string script = "set -e\nrm -rf '" + stage + "'\nmkdir -p '" + stage + "'\n";
+    const char* dirs[] = {"/system/etc/security/cacerts", "/apex/com.android.conscrypt/cacerts"};
+    for (int i = 0; i < 2; i++)
+        script += std::string("[ -d ") + dirs[i] + " ] && cp -rp " + dirs[i] + "/. '" + stage + "/d" + std::to_string(i) + "' || true\n";
+    // The CA files go into every staged directory, named the way Android names them.
+    for (size_t i = 0; i < cas.size(); i++) {
+        char name[32];
+        snprintf(name, sizeof(name), "%08lx.%zu", cas[i].hash, 8 + i);  // .8 and up: never a system file's suffix
+        const std::string pem = pem_of(cas[i].der);
+        for (int d = 0; d < 2; d++)
+            script += "[ -d '" + stage + "/d" + std::to_string(d) + "' ] && printf '%s' '" + pem + "' > '" + stage + "/d" +
+                      std::to_string(d) + "/" + name + "' || true\n";
+    }
+    script += "nsenter -t " + std::to_string(pid) + " -m -- sh -c '\n";
+    for (int i = 0; i < 2; i++) {
+        const std::string src = stage + "/d" + std::to_string(i);
+        // The label is copied from the original directory: a context= mount option is refused to the
+        // root manager's domain, a relabel of the files afterwards is not.
+        script += std::string("if [ -d ") + dirs[i] + " ] && [ -d \"" + src + "\" ]; then\n"
+                  "  ctx=$(ls -Zd " + dirs[i] + " | cut -d\" \" -f1)\n"
+                  "  mount -t tmpfs -o mode=755 tmpfs " + dirs[i] + " || exit 1\n"
+                  "  cp \"" + src + "\"/* " + dirs[i] + "/ || exit 1\n"
+                  "  chmod 644 " + dirs[i] + "/*\n"
+                  "  chcon -R $ctx " + dirs[i] + " || exit 1\n"
+                  "  mount -o remount,ro " + dirs[i] + "\n"
+                  "fi\n";
+    }
+    script += "echo mounted'\nrm -rf '" + stage + "'\n";
+    FILE* p = popen(script.c_str(), "r");
+    if (!p) return false;
+    char out[64] = {};
+    const size_t n = fread(out, 1, sizeof(out) - 1, p);
+    pclose(p);
+    return std::string(out, n).find("mounted") != std::string::npos;
+}
+
+bool proxy_ca(pid_t pid, const std::string& package, const std::string& redirect) {
+    std::vector<Ca> cas;
+    Ca from_proxy;
+    const bool fetched = ca_from_proxy(redirect, &from_proxy);
+    if (fetched) cas.push_back(std::move(from_proxy));
+    else cas = user_cas();
+    if (cas.empty()) {
+        note("trust_proxy_ca: %s: no CA (the proxy %s sent no root, and the phone has no user CA)", package.c_str(),
+             redirect.empty() ? "(none set)" : redirect.c_str());
+        return false;
+    }
+    const bool ok = install_cas(pid, package, cas);
+    note("trust_proxy_ca: %s: %s (%zu CA from %s)", package.c_str(), ok ? "in place" : "mount failed", cas.size(),
+         fetched ? "the proxy" : "the user store");
+    return ok;
+}
+
 struct Cached {
     time_t at;
     std::vector<uint8_t> chain;
@@ -256,6 +422,7 @@ struct Channel {
     uid_t uid;
     std::string package;
     std::string proxy;
+    std::string redirect;
 };
 
 std::string base64(const uint8_t* p, size_t n) {
@@ -339,6 +506,14 @@ void* serve_thread(void* arg) {
         if (rq.host_len == 0 || rq.host_len > ipc::CHAIN_HOST_MAX || rq.blob_len > ipc::CLIENT_CERT_MAX) break;
         std::string host(rq.host_len, '\0');
         if (!read_all(ch.request, host.data(), rq.host_len)) break;
+        if (rq.kind == ipc::MSG_PROXY_CA) {
+            const uint32_t length = proxy_ca(ch.pid, ch.package, ch.redirect) ? 1 : 0;
+            if (!still_the_app(ch.pid, ch.uid) ||
+                !write_remote(ch.pid, rq.reply_addr + offsetof(ipc::ChainReply, length), &length, sizeof(length)) ||
+                !write_remote(ch.pid, rq.reply_addr + offsetof(ipc::ChainReply, id), &rq.id, sizeof(rq.id)))
+                break;
+            continue;
+        }
         if (rq.kind == ipc::MSG_CLIENT_CERT) {
             std::vector<uint8_t> blob(rq.blob_len);
             if (rq.blob_len && !read_all(ch.request, blob.data(), rq.blob_len)) break;
@@ -363,12 +538,49 @@ void* serve_thread(void* arg) {
 
 }  // namespace
 
-void serve(int request_fd, int pid, unsigned uid, const char* package, const char* proxy) {
+bool reads_system_ca_files(const char* package) {
+    // The library files: extracted next to the APK, or stored uncompressed inside it (the name is in
+    // the zip's central directory, at the end of the file).
+    static const char* const libs[] = {"libunity.so", "libgojni.so"};
+    for (const char* lib : libs) {
+        char pattern[512];
+        snprintf(pattern, sizeof(pattern), "/data/app/*/%s-*/lib/arm64/%s", package, lib);
+        glob_t g{};
+        const bool extracted = glob(pattern, 0, nullptr, &g) == 0 && g.gl_pathc > 0;
+        globfree(&g);
+        if (extracted) return true;
+    }
+    char pattern[512];
+    snprintf(pattern, sizeof(pattern), "/data/app/*/%s-*/*.apk", package);
+    glob_t g{};
+    bool found = false;
+    if (glob(pattern, 0, nullptr, &g) == 0) {
+        for (size_t i = 0; i < g.gl_pathc && !found; i++) {
+            FILE* f = fopen(g.gl_pathv[i], "rbe");
+            if (!f) continue;
+            static thread_local std::vector<char> tail(2 * 1024 * 1024);
+            fseeko(f, 0, SEEK_END);
+            const off_t size = ftello(f);
+            const off_t from = size > static_cast<off_t>(tail.size()) ? size - static_cast<off_t>(tail.size()) : 0;
+            fseeko(f, from, SEEK_SET);
+            const size_t n = fread(tail.data(), 1, tail.size(), f);
+            fclose(f);
+            for (const char* lib : libs) {
+                const std::string entry = std::string("lib/arm64-v8a/") + lib;
+                found = found || memmem(tail.data(), n, entry.data(), entry.size()) != nullptr;
+            }
+        }
+    }
+    globfree(&g);
+    return found;
+}
+
+void serve(int request_fd, int pid, unsigned uid, const char* package, const char* proxy, const char* redirect) {
     pthread_t t;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    auto* ch = new Channel{request_fd, static_cast<pid_t>(pid), static_cast<uid_t>(uid), package, proxy};
+    auto* ch = new Channel{request_fd, static_cast<pid_t>(pid), static_cast<uid_t>(uid), package, proxy, redirect};
     if (pthread_create(&t, &attr, serve_thread, ch) != 0) {
         delete ch;
         close(request_fd);

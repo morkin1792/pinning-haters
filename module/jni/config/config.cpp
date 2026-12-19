@@ -118,6 +118,10 @@ bool parse(const std::string& text, Config* out) {
                         r.has_real_chain = true;
                     }
                 }
+                if (const json* c = field(rule, "trust_proxy_ca")) {
+                    if (!c->is_boolean()) out->error += "'packages." + name + ".trust_proxy_ca' must be true|false; ";
+                    else r.trust_proxy_ca = c->get<bool>() ? 1 : 0;
+                }
                 if (const json* c = field(rule, "export_client_cert")) {
                     if (!c->is_boolean()) out->error += "'packages." + name + ".export_client_cert' must be true|false; ";
                     else r.export_client_cert = c->get<bool>();

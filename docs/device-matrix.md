@@ -70,7 +70,7 @@ named app) settles.
 | Embedded Cronet 143 and later | The fixture uses Cronet 119. A reviewer reports Chromium switching to its own root store and verifier; WebView 157 on the K20 still goes through the patched Java verifier. Build the fixture with a current Cronet. |
 | OkHttp 5.x | The rows and the message anchor match 5.x names in the fixture; no 5.x app tested. |
 | Android 16 and 17 certificate transparency | The wrap overrides the rejection and the real chain carries real embedded SCTs; not seen on 16/17. |
-| Unity on a phone whose proxy CA is only a user CA | Fails today (measured by hiding the CA from one process): backlog entry 0. |
+| `trust_proxy_ca` on Android 14+ (CA folder inside the Conscrypt APEX) and on KernelSU/Magisk | Verified on Android 11, APatch: the APEX folder does not exist there, and the mount and relabel ran in APatch's root domain. |
 | `android.net.http.HttpEngine` (Android 14+) | Not covered by any patch: its verifier is part of the system. Needs a design, not a test. |
 
 ## Results

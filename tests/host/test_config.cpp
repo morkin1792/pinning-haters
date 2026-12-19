@@ -111,6 +111,9 @@ int main(int argc, char** argv) {
     config::decide(cfg, "a.b", &rc);
     CHECK(rc.flags & FLAG_CLIENT_CERT);
     CHECK(!config::parse(R"({"packages":{"a.b":{"export_client_cert":1}}})", &cfg));
+    CHECK(config::parse(R"({"packages":{"a.b":{"trust_proxy_ca":true},"c.d":{"trust_proxy_ca":false},"e.f":{}}})", &cfg));
+    CHECK(cfg.packages["a.b"].trust_proxy_ca == 1 && cfg.packages["c.d"].trust_proxy_ca == 0 && cfg.packages["e.f"].trust_proxy_ca == -1);
+    CHECK(!config::parse(R"({"packages":{"a.b":{"trust_proxy_ca":"auto"}}})", &cfg) && cfg.packages["a.b"].trust_proxy_ca == -1);
     // Comments are tolerated (people annotate their config).
     CHECK(config::parse("{\n // targets\n \"packages\": {\"z\": {}}\n}", &cfg));
     CHECK(cfg.packages.count("z") == 1);

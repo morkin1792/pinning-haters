@@ -37,6 +37,9 @@ void real_chain_init(int request_fd, bool real_chain);
 // both to the companion.
 extern void* orig_conscrypt_set_chain_and_key;
 int conscrypt_set_chain_and_key(void* ssl, void* const* certs, size_t num_certs, void* pkey, const void* key_method);
+// trust_proxy_ca: asks the companion to put the proxy's CA into the system CA directories of this
+// process's mount namespace, and waits for it (a few seconds at most). Logs the outcome.
+void request_proxy_ca();
 // One message with no reply down the request pipe. false: no channel, or it is gone.
 bool channel_upload(uint16_t kind, const char* host, const uint8_t* blob, size_t blob_len);
 // The chain the real server presents for `host`, as DER, leaf first; nullptr when the companion has

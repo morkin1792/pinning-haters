@@ -45,7 +45,12 @@ enum FlagBits : uint8_t {
     FLAG_SYSTEM_APP = 1 << 4,
     FLAG_SELF_REMAP = 1 << 5,  // hide.self_remap: re-map this module's own pages anonymously after hooking  // no /data/app install dir: oat lives on a read-only partition, nothing to evict
     FLAG_REAL_CHAIN = 1 << 6,  // packages.<pkg>.real_chain: show conscrypt the server's real certificate chain
-    FLAG_CLIENT_CERT = 1 << 7,  // packages.<pkg>.export_client_cert: save the client certificate and key the app presents
+    FLAG_CLIENT_CERT = 1 << 7,
+};
+enum Flag2Bits : uint32_t {
+    // The proxy's CA joins the system CA directories this app sees (trust_proxy_ca); the app asks the
+    // companion for it with MSG_PROXY_CA right after specialization and waits.
+    FLAG2_PROXY_CA = 1 << 0,  // packages.<pkg>.export_client_cert: save the client certificate and key the app presents
 };
 
 namespace ipc {
@@ -74,6 +79,7 @@ struct Decision {
     uint32_t api_level;    // ro.build.version.sdk, read root-side so the app process reads no properties
     uint32_t evicted;      // oat artifacts deleted by the companion before replying
     char build[96];        // manufacturer/release/security_patch for the init log line
+    uint32_t flags2;       // Flag2Bits: flags that did not fit in `flags`
 };
 
 enum class LogLevel : uint8_t { DEBUG = 0, INFO = 1, WARN = 2, ERROR = 3 };
@@ -98,7 +104,9 @@ constexpr size_t LOG_MAX = 1024;
 // The same pipe carries one more message, MSG_CLIENT_CERT (export_client_cert): `blob_len` bytes follow
 // the host name, [uint32 len][PKCS#8 key DER] then [uint32 len][certificate DER]... leaf first. It
 // has no reply.
-enum : uint16_t { MSG_CHAIN = 1, MSG_CLIENT_CERT = 2 };
+// MSG_PROXY_CA (trust_proxy_ca) carries no host and no blob; its reply's `length` is 1 when the proxy
+// CA was put in place, 0 otherwise.
+enum : uint16_t { MSG_CHAIN = 1, MSG_CLIENT_CERT = 2, MSG_PROXY_CA = 3 };
 struct ChainRequest {
     uint32_t id;
     uint16_t host_len;

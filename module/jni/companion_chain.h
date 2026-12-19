@@ -15,5 +15,8 @@ namespace ph::chain {
 // Client certificates the app uploads (export_client_cert) are written under
 // /data/adb/pinning_haters/client_certs/<package>/.
 // `proxy` is "ip:port" of an HTTP CONNECT proxy to fetch chains through, or "" for direct.
-void serve(int request_fd, int pid, unsigned uid, const char* package, const char* proxy);
+// `redirect` is the package's interception proxy ("ip:port" or ""), the source of its CA.
+void serve(int request_fd, int pid, unsigned uid, const char* package, const char* proxy, const char* redirect);
+// Does the package ship a library whose TLS trusts the system CA files directly (Unity, Go)?
+bool reads_system_ca_files(const char* package);
 }  // namespace ph::chain

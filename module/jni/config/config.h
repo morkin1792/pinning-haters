@@ -29,7 +29,8 @@ struct PackageRule {
     std::vector<uint16_t> redirect_ports;
     bool has_real_chain = false;  // per-package override of the global default
     bool real_chain = false;
-    bool export_client_cert = false;  // save the client certificate and key the app presents (mutual TLS)  // conscrypt sees the server's real chain, fetched by the companion
+    bool export_client_cert = false;
+    int trust_proxy_ca = -1;  // -1: automatic (a stack that reads the system CA files is in the app), 0/1: forced  // save the client certificate and key the app presents (mutual TLS)  // conscrypt sees the server's real chain, fetched by the companion
 };
 
 struct Config {

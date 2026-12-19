@@ -68,7 +68,7 @@ public:
         target_ = true;
         // real_chain request pipe, same SELinux reasoning as the log pipe below; replies come back
         // into this process's memory (tls/peer_chain.cpp).
-        if (decision_.flags & (ph::FLAG_REAL_CHAIN | ph::FLAG_CLIENT_CERT)) {
+        if ((decision_.flags & (ph::FLAG_REAL_CHAIN | ph::FLAG_CLIENT_CERT)) || (decision_.flags2 & ph::FLAG2_PROXY_CA)) {
             int rq[2];
             if (pipe2(rq, O_CLOEXEC) == 0) {
                 if (ph::send_fd(fd, rq[0])) {
@@ -116,6 +116,8 @@ public:
             ph::hide::remap_files_under("/data/adb/");
         }
         ph::tls::real_chain_init(chain_request_, decision_.flags & ph::FLAG_REAL_CHAIN);
+        // Before any app code: the CA files must already be in place when the app first reads them.
+        if (decision_.flags2 & ph::FLAG2_PROXY_CA) ph::tls::request_proxy_ca();
         ph::hooks::install(decision_);
         // DLCLOSE_MODULE_LIBRARY is never set here: our replacement functions live in this library.
     }

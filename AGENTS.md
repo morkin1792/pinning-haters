@@ -1507,3 +1507,31 @@ Rules that follow:
 - When an app closes itself only when targeted, bisect in this order: surfaces off, `real_chain` off,
   logging off, self-remap off, then an experiment build that installs nothing. Each step is one
   config change and one launch; `tools/app_survey.sh` and the matrix confirm nothing regressed.
+
+### `trust_proxy_ca`: the proxy's CA for one app's view of the system folder (2026-12-19)
+
+Some stacks take trust from the system CA files and verify in their own code; the module's verdict
+overrides never reach them. Measured on the K20: with the proxy CA hidden from a Unity game's
+process, `UnityWebRequest` failed with `Curl error 60 ... UnityTls error code: 7` while every surface
+was active. (`libunity.so` builds its root list through Java's `TrustManagerFactory` /
+`getAcceptedIssuers`, which reads the folder.)
+
+What was built, and why each part is the way it is:
+- **One app's mount namespace, not the system.** A `tmpfs` over each system CA folder inside the
+  target's namespace holds the original files plus the proxy CA. Nothing on disk changes; other apps
+  see nothing. The mount happens after specialization (the namespace exists) and before app code:
+  `postAppSpecialize` sends `MSG_PROXY_CA` and waits for the companion's reply.
+- **`nsenter`, run by `popen`.** `setns(CLONE_NEWNS)` refuses a multithreaded caller, and the
+  companion has threads. The originals are staged from the companion's view first, because inside the
+  app's namespace the folder is covered by the new tmpfs.
+- **No `context=` mount option.** The root manager's domain is refused it on APatch; mounting plain
+  tmpfs and copying the folder's label onto the files with `chcon` is allowed.
+- **The CA comes from the proxy.** An interception proxy sends its self-signed root after the
+  certificate it makes up for any host; a handshake with the redirect address yields it. The user CA
+  store is the fallback. The user configures nothing new.
+- **Automatic only for apps that need it**: `libunity.so` or `libgojni.so` in the APK. The mount is a
+  trace (a `tmpfs` line in the app's `/proc/self/mountinfo`), so it is not added to apps whose TLS
+  the module already handles.
+- Testing it needs the proxy CA *absent* from the system folder. The companion lives in the init
+  mount namespace, so hiding the CA from it hides it from the whole phone; that is the realistic
+  case and was done with a bind mount, then undone.

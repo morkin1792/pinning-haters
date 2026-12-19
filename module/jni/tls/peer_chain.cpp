@@ -188,6 +188,28 @@ uint16_t peer_port_of_fd(int fd) {
     return 443;
 }
 
+void request_proxy_ca() {
+    pthread_mutex_lock(&g_lock);
+    bool sent = g_request_fd >= 0 && g_reply;
+    uint32_t id = 0;
+    if (sent) {
+        id = g_next_id++;
+        const ipc::ChainRequest rq{id, 1, 0, reinterpret_cast<uint64_t>(g_reply), ipc::MSG_PROXY_CA, 0, 0};
+        sent = send_request(rq, "-");
+    }
+    bool done = false;
+    for (int waited = 0; sent && waited < 6000 * 1000; waited += POLL_STEP_US) {
+        if (reply_id() == id) {
+            done = g_reply->hdr.length == 1;
+            break;
+        }
+        usleep(POLL_STEP_US);
+    }
+    pthread_mutex_unlock(&g_lock);
+    if (done) PH_LOGI("[proxy_ca] the proxy's CA is in this app's system CA directories");
+    else PH_LOGW("[proxy_ca] the proxy's CA could not be put in place (companion.log has the reason)");
+}
+
 bool channel_upload(uint16_t kind, const char* host, const uint8_t* blob, size_t blob_len) {
     const std::string name = host && *host && strlen(host) <= ipc::CHAIN_HOST_MAX ? host : "unknown";
     pthread_mutex_lock(&g_lock);
@@ -203,10 +225,11 @@ bool channel_upload(uint16_t kind, const char* host, const uint8_t* blob, size_t
 
 void real_chain_init(int request_fd, bool real_chain) {
     g_request_fd = request_fd;
-    if (request_fd < 0 || !real_chain) return;
+    if (request_fd < 0) return;
+    g_reply = new ReplyBuffer{};
+    if (!real_chain) return;
     g_cache = new std::map<std::string, const RealChain*>();
     g_conscrypt_stacks = new std::map<const RealChain*, const void*>();
-    g_reply = new ReplyBuffer{};
     boringssl_table::set_session_cache_hook(&static_session_cache_objects);
 }
 

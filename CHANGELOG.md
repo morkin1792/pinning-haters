@@ -18,6 +18,12 @@ All notable changes to pinning-haters are recorded here. The format follows
   (`tests/test-app/mtls/serve.sh`). Verified on Android 11.
 - WebUI: a hint, with a one-tap fix, when a targeted app can open web logins in a browser that is
   not targeted; a switch for the client-certificate export.
+- `packages.<pkg>.trust_proxy_ca` (automatic): for stacks that read the system CA files themselves
+  (Unity, Go), the proxy's CA joins the system CA folders as that app sees them, through a `tmpfs` in
+  its own mount namespace, before any app code runs. The CA is read from the proxy itself, so there
+  is nothing to install. On by default when the app ships `libunity.so` or `libgojni.so`. Verified on
+  Android 11 with the proxy CA removed from the system folder: a Unity game's `Curl error 60`
+  disappears. WebUI setting per app.
 - `hide.self_remap` also re-maps the Zygisk host's own library (every private mapping of a file under
   `/data/adb/`) into anonymous memory. On Zygisk Next, `libzygisk.so` stayed mapped by path in every
   targeted process, and that alone was enough for an anti-cheat to end the app about 25 s after

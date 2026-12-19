@@ -375,13 +375,17 @@ void companion_main(int client) {
     static const config::PackageRule no_rule;
     const config::PackageRule& pkg = rule == cfg.packages.end() ? no_rule : rule->second;
     const std::string redirect = sync_redirect(req.uid, pkg.redirect, pkg.redirect_ports);
+    // trust_proxy_ca: forced either way, or automatic when the app ships a stack that trusts the
+    // system CA files rather than Android's trust manager verdict (Unity, Go).
+    if (d.target && (pkg.trust_proxy_ca == 1 || (pkg.trust_proxy_ca == -1 && chain::reads_system_ca_files(req.package))))
+        d.flags2 |= FLAG2_PROXY_CA;
 
     const bool ok = write_all(client, &d, sizeof(d));
     if (!ok || !d.target) {
         close(client);
         return;
     }
-    if (d.flags & (FLAG_REAL_CHAIN | FLAG_CLIENT_CERT)) {
+    if ((d.flags & (FLAG_REAL_CHAIN | FLAG_CLIENT_CERT)) || (d.flags2 & FLAG2_PROXY_CA)) {
         // The request pipe's read end, sent right after the Decision (module.cpp). Replies are written
         // into the process on the other end of this socket, so its pid comes from the kernel.
         int request = -1;
@@ -393,7 +397,7 @@ void companion_main(int client) {
             request = recv_fd(client);
         if (request >= 0)
             chain::serve(request, cred.pid, req.uid, safe_package_name(req.package) ? req.package : "unknown",
-                         cfg.real_chain_proxy.c_str());
+                         cfg.real_chain_proxy.c_str(), pkg.redirect.c_str());
         else note("real_chain channel from %s not established (errno=%d)", req.package, errno);
     }
     if (!(d.flags & FLAG_LOG_ENABLED)) {

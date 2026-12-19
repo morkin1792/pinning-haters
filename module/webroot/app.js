@@ -355,6 +355,15 @@ function renderTargets() {
     const ccCap = el('span', 'cap', 'Client certificate');
     ccCap.append(infoButton('clientcert-info', 'About client certificates'));
 
+    // Optional: the proxy's CA in this app's system CA folder (Unity, Go). Automatic by default.
+    const ca = el('select');
+    ca.setAttribute('aria-label', 'Proxy CA in the system CA folder for ' + name);
+    ca.append(new Option('automatic (when the app ships Unity or Go)', ''), new Option('always', 'true'), new Option('never', 'false'));
+    ca.value = typeof rule.trust_proxy_ca === 'boolean' ? String(rule.trust_proxy_ca) : '';
+    ca.onchange = () => { if (ca.value) rule.trust_proxy_ca = ca.value === 'true'; else delete rule.trust_proxy_ca; markDirty(); };
+    const caCap = el('span', 'cap', 'Proxy CA for system-store apps');
+    caCap.append(infoButton('proxyca-info', 'About the proxy CA'));
+
     const flow = el('p', 'hint');
     flow.hidden = true;
     appOpensWeb(name).then((yes) => {
@@ -383,6 +392,7 @@ function renderTargets() {
       field(redirectCap, rd, 'The proxy must accept direct HTTP and TLS. Burp: enable "Support invisible proxying" on the listener.'),
       field(el('span', 'cap', 'Extra redirect ports'), ports, 'Ports 80 and 443 are always redirected. Add others only for HTTP or TLS traffic.'),
       field(rcCap, rcLabel),
+      field(caCap, ca),
       field(ccCap, ccLabel),
       flow,
       rm);

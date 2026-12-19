@@ -151,6 +151,7 @@ The complete schema is `examples/config.example.json`:
 | `packages.<pkg>.real_chain` | bool | the global value | The same for one package; `false` opts that app out. |
 | `real_chain_proxy` | `"<ipv4>:<port>"` | unset | An HTTP proxy (CONNECT) the companion fetches real chains through, for a phone that cannot reach the servers itself or when the fetch should leave from another address. A plain forwarding proxy, not the interception proxy. |
 | `packages.<pkg>.redirect` | `"<ipv4>:<port>"` | unset | Send that package's TCP 80 and 443 to a proxy listener with a firewall rule on its uid, for apps that ignore the system proxy. Off unless set. See [Apps that ignore the system proxy](#apps-that-ignore-the-system-proxy). |
+| `packages.<pkg>.trust_proxy_ca` | bool | automatic | The proxy's CA joins the system CA folders *as this app sees them* (a `tmpfs` in the app's own mount namespace, before any app code runs). For stacks that read those files themselves rather than asking Android: Unity (`UnityWebRequest`), Go. Unset: on when the app ships `libunity.so` or `libgojni.so`. The CA comes from the proxy (the root it sends after the certificate it makes up), or from the user CA store. See [The proxy's CA for system-store apps](#the-proxys-ca-for-system-store-apps-trust_proxy_ca). |
 | `packages.<pkg>.export_client_cert` | bool | `false` | Mutual TLS: when the app presents a client certificate, save the certificate chain and its private key to `/data/adb/pinning_haters/client_certs/<package>/<host>-<hash>.pem` (root, 0600). Only for keys that exist in the app's memory; a key in the Android Keystore cannot be exported and the log says so. See [Client certificates](#client-certificates-export_client_cert). |
 | `packages.<pkg>.redirect_ports` | array of port numbers | `[]` | Further TCP ports of that package sent to the same listener, for an API that is not on 80 or 443 (up to 16). Only with `redirect`. The listener still has to learn the destination from the request: a Host header that names the port, or the TLS server name. Shown in the launch log as `redirect=<ip:port>+8443,9443`. |
 | `relax_hostname_verification` | bool | `false` | Also neutralise hostname verifiers (`okhttp3.internal.tls.OkHostnameVerifier`, an app-bundled Apache `AbstractVerifier`). Not `HttpsURLConnection`'s default verifier, which is bootclasspath. Hostname verification is not pinning; a proxy presenting a certificate for the right host does not need this. |
@@ -308,6 +309,26 @@ so a phone with no internet of its own does not make every first connection wait
 Other limits: engine sockets carry no fd, so their port is assumed to be 443. If the companion cannot reach the
 server, the log says `the companion found no chain` and the proxy's chain stays visible, so the
 existing overrides still apply. The server sees one extra handshake from the device per host.
+
+## The proxy's CA for system-store apps (`trust_proxy_ca`)
+
+Turning off pinning makes an app accept any certificate wherever the module reaches the check. Some
+stacks never ask Android: Unity's `UnityWebRequest` (UnityTLS, mbedTLS inside `libunity.so`) builds
+its list of trusted roots from the system CA folder and verifies in its own code; Go reads the folder
+directly. On a phone where the proxy CA is only a user CA, they reject the proxy with pinning off.
+
+The companion fixes what they read, for that app only. Right after specialization the app asks
+for it and waits; the companion stages a copy of each system CA folder plus the proxy's CA, mounts a
+`tmpfs` over the folder inside the app's mount namespace, copies the files in, copies the folder's
+SELinux label onto them, and remounts it read-only. The CA is read from the proxy itself, a TLS
+handshake with the redirect address ending in the proxy's self-signed root; without a redirect, the
+user CA store is used. Nothing changes on disk or for any other app.
+
+Measured on the K20 with the proxy CA removed from the system folder: a Unity game's requests fail
+with `Curl error 60: Cert verify failed` with the module but without this, and go through with it.
+
+What it does not do: pinning that a Unity game writes in C# (`CertificateHandler`) compares the
+certificate itself. What it costs: one `tmpfs` line in that app's `/proc/self/mountinfo`.
 
 ## Client certificates (`export_client_cert`)
 

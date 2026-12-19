@@ -5,26 +5,23 @@ would give, what it would cost, and what has to be decided or found out first. N
 promise. Things that are built and waiting for a device are in
 [device-matrix.md](device-matrix.md#pending-checks), not here.
 
-## 0. Per-app trust store (next to build)
+## 0. Unity without the mount, and Unity's own C# pinning
 
-**The gap, measured.** Some stacks never ask Android whether a certificate is trusted: they read the
-CA files in `/system/etc/security/cacerts` themselves (`/apex/com.android.conscrypt/cacerts` on
-Android 14 and later) and verify in their own code. Unity's `UnityWebRequest` does this (UnityTLS,
-mbedTLS inside `libunity.so`). On the K20 the proxy CA happens to be in the system directory; hiding
-it from one game's process alone (a bind mount in that process's mount namespace) turned its Unity
-traffic into `Curl error 60: Cert verify failed ... UnityTls error code: 7`, with the module fully
-active. Go, libcurl configured with a CA path, and native OpenSSL pointed at the system directory
-behave the same way. On a phone where the proxy CA is only a user CA, none of them reach the proxy.
+`trust_proxy_ca` (built) answers Unity's trust with a mount. Two follow-ups, both generic to Unity
+IL2CPP games:
 
-**The idea.** Opt-in per package: the companion makes the proxy CA (taken from the user store,
-`/data/misc/user/0/cacerts-added`) appear in the system CA directories *of that app only*, by
-mounting a copy of the directory plus the CA inside the app's own mount namespace, right after
-specialization and before any app code runs. The app process asks for it over the request pipe and
-waits for the answer, so there is no race.
-
-**Cost.** One mount, visible in that app's `/proc/self/mountinfo`; nothing changes for any other app
-or on disk. It gives trust, not unpinning: a Unity `CertificateHandler` that compares keys still
-needs its own answer (entry 6).
+- **Quiet variant.** UnityTLS is called through a table of function pointers that `libunity.so` hands
+  to IL2CPP (`il2cpp_unity_install_unitytls_interface`) and to its internal curl
+  (`Curl_unitytls_set_interface`). Swapping its certificate-verification entries is the Flutter
+  technique again: no CA, no mount. The table has no symbol and its layout follows Mono's
+  `UnityTls.cs` per Unity version; locating it is the work.
+- **C# pinning.** A game that overrides `CertificateHandler.ValidateCertificate` compares the
+  certificate in managed code. `libil2cpp.so` exports its own reflection API (`il2cpp_domain_get`,
+  `il2cpp_class_from_name`, `il2cpp_class_get_parent`, `il2cpp_class_get_methods`): every class
+  deriving from `UnityEngine.Networking.CertificateHandler` can be found by walking the loaded
+  assemblies, and the method pointer of its override (and its vtable slot) swapped for one that
+  returns true. The same reaches Mono's own `ChainValidationHelper` for `HttpClient` and
+  `ServicePointManager` callbacks. Data-only, no names of any one game; needs a Unity-built fixture.
 
 ## 1. Plaintext tap: read and replace the data before it is encrypted
 
