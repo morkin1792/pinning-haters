@@ -18,6 +18,11 @@ All notable changes to pinning-haters are recorded here. The format follows
   (`tests/test-app/mtls/serve.sh`). Verified on Android 11.
 - WebUI: a hint, with a one-tap fix, when a targeted app can open web logins in a browser that is
   not targeted; a switch for the client-certificate export.
+- `hide.self_remap` also re-maps the Zygisk host's own library (every private mapping of a file under
+  `/data/adb/`) into anonymous memory. On Zygisk Next, `libzygisk.so` stayed mapped by path in every
+  targeted process, and that alone was enough for an anti-cheat to end the app about 25 s after
+  launch, with every hook off. Verified on Android 11 (APatch + Zygisk Next 1.4.5): that app, and a
+  banking app with commercial RASP that used to close itself, now stay open through the proxy.
 - WebUI: a targeted app that the root manager excludes from modules (APatch Exclude, Magisk
   DenyList) is marked `excluded`, with the reason nothing reaches it.
 - `tools/app_survey.sh`: launches a list of installed apps under the module and prints what it found

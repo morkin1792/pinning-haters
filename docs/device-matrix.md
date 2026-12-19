@@ -66,6 +66,7 @@ named app) settles.
 | OkHttp 2 rows | Patch correctly in the fixture; no real app with them was at hand. |
 | .NET (MAUI, Xamarin) | Expected to work through Android's TLS; no fixture. |
 | Client certificate through a proxy that requests one | Only the direct capture was exercised. |
+| Hiding the host's library on KernelSU, Magisk and Zygisk Next 1.5+ | Verified with Zygisk Next 1.4.5 on APatch only. Magisk maps modules from a memfd, not from `/data/adb`; whether its own library shows a path there is unverified. |
 | `android.net.http.HttpEngine` (Android 14+) | Not covered by any patch: its verifier is part of the system. Needs a design, not a test. |
 
 ## Results

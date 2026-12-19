@@ -111,7 +111,10 @@ public:
         ph::log::init(fd_, (decision_.flags & ph::FLAG_LOG_ENABLED) && fd_ >= 0, decision_.flags & ph::FLAG_LOG_VERBOSE);
         // Re-mapped before the hooks go live: once they are, other threads write this library's data
         // (originals, DEX table), and a write landing between a page's copy and its mremap would be lost.
-        if (decision_.flags & ph::FLAG_SELF_REMAP) ph::hide::remap_self();
+        if (decision_.flags & ph::FLAG_SELF_REMAP) {
+            ph::hide::remap_self();
+            ph::hide::remap_files_under("/data/adb/");
+        }
         ph::tls::real_chain_init(chain_request_, decision_.flags & ph::FLAG_REAL_CHAIN);
         ph::hooks::install(decision_);
         // DLCLOSE_MODULE_LIBRARY is never set here: our replacement functions live in this library.

@@ -2,6 +2,8 @@
 // Host-side test for hide/self_remap: the test binary re-maps its own mappings (the function lives
 // in this executable, so "our library" is the executable itself), then checks that /proc/self/maps
 // no longer names the file, that code still runs and data survived.
+#include <fcntl.h>
+#include <sys/mman.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,6 +59,35 @@ int main() {
     CHECK(g_bss == 7);
     g_data = 1;
     CHECK(still_runs(0) == 1);  // data pages are writable again after the copy
+    // remap_files_under: a private file mapping under a directory loses its name, keeps its bytes;
+    // a shared one under the same directory is left alone.
+    char dir[] = "/tmp/ph-remap-XXXXXX";
+    CHECK(mkdtemp(dir) != nullptr);
+    char file[64];
+    snprintf(file, sizeof(file), "%s/host.so", dir);
+    FILE* f = fopen(file, "w");
+    CHECK(f != nullptr);
+    for (int i = 0; i < 8192; i++) fputc(i & 0xff, f);
+    fclose(f);
+    const int fd = open(file, O_RDONLY);
+    CHECK(fd >= 0);
+    auto* priv = static_cast<unsigned char*>(mmap(nullptr, 8192, PROT_READ, MAP_PRIVATE, fd, 0));
+    auto* shared = static_cast<unsigned char*>(mmap(nullptr, 4096, PROT_READ, MAP_SHARED, fd, 0));
+    close(fd);
+    CHECK(priv != MAP_FAILED && shared != MAP_FAILED);
+    CHECK(count_named(file) == 2);
+    char prefix[64];
+    snprintf(prefix, sizeof(prefix), "%s/", dir);
+    CHECK(ph::hide::remap_files_under(prefix) == 1);
+    CHECK(count_named(file) == 1);  // only the shared view keeps the name
+    bool same = true;
+    for (int i = 0; i < 8192; i++) same = same && priv[i] == (i & 0xff);
+    CHECK(same);
+    CHECK(ph::hide::remap_files_under("/nonexistent-prefix/") == 0);
+    munmap(priv, 8192);
+    munmap(shared, 4096);
+    unlink(file);
+    rmdir(dir);
     printf("test_self_remap: %d checks passed (%d mappings re-mapped)\n", checks, done);
     return 0;
 }

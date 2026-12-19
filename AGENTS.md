@@ -1479,3 +1479,31 @@ for that reason alone.
   rule: OkHttp (and its message anchor), Cronet's verifier and pins, the appmattus CT library,
   TrustKit's reporter (it fires whenever a fetch failed), the two Flutter pinning plugins (their
   check is a separate connection that the real chain covers only when the fetch works).
+
+### The module hides the host's library too (2026-12-19)
+
+SUPERSEDES the part of "The module hides its own mapping; the host does not hide itself" that left
+`libzygisk.so` alone as "not ours to touch".
+
+Measured on the K20 (Zygisk Next 1.4.5, APatch): a game with its own anti-cheat ran normally
+untargeted and was ended about 25 s after launch whenever the module targeted it. Bisecting on the
+device with real network and no interception: with every surface off, `real_chain` off, logging off
+and self-remap off, it still died; with no hook installed at all (an experiment build), it still
+died. The difference between targeted and untargeted processes was then only the memory map: in an
+untargeted process Zygisk Next unloads itself when every module asks to be closed; in a targeted one
+our library stays, so the host's does too, mapped by path from `/data/adb/modules/zygisksu/`. Re-
+mapping every private mapping under `/data/adb/` anonymously (the same `remap_self` technique, one
+new function, `remap_files_under`) fixed it: the game stays open through the proxy, the matrix is
+unchanged, and a banking app with a commercial RASP that used to close itself stays open too.
+
+Rules that follow:
+- Hiding the host is ours to do when the host leaves itself visible *because we stay loaded*. The
+  cost of being targeted must not include traces that an untargeted process does not have.
+- Only private mappings are copied; a shared mapping would stop seeing the other side's writes.
+  Nothing outside `/data/adb/` is touched.
+- What remains: two anonymous executable regions (ours and the host's text). That is the next
+  signal an anti-cheat could use; a mapping that looks like an ordinary library would be the step
+  after, and is not taken until an app shows the need.
+- When an app closes itself only when targeted, bisect in this order: surfaces off, `real_chain` off,
+  logging off, self-remap off, then an experiment build that installs nothing. Each step is one
+  config change and one launch; `tools/app_survey.sh` and the matrix confirm nothing regressed.

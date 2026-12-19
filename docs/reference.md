@@ -40,7 +40,9 @@ decides which primitive each surface uses: [detection-model.md](detection-model.
 ## Host tiers
 
 The host module manager decides whether its own `libzygisk.so` is visible in the target's memory
-map. The module hides its own mapping (`hide.self_remap`); it does not hide the host's.
+map. With `hide.self_remap` the module hides its own mapping and then every private mapping of a
+file under `/data/adb/`, which is how Zygisk Next's `libzygisk.so` shows up in a process where a
+module stays loaded.
 
 | Host | Our `.so` in `/proc/self/maps` | Tier |
 |---|---|---|
@@ -158,7 +160,7 @@ The complete schema is `examples/config.example.json`:
 | `surfaces.foreign_runtime` | bool | `false` | IL2CPP and Mono targets. Nothing is installable here in v0.2.0; those targets have no backend yet (Phase 2). Flutter pin plugins are Java and live under `java_dex`. |
 | `aot.evict_oat` | bool | `true` | The companion deletes the package's oat artifacts before replying. Required for the DEX path to work across `bg-dexopt`; see [known-limitations.md](known-limitations.md) for the startup cost. |
 | `aot.stat_hook_fallback` | bool | `true` | In-process GOT hooks on the `stat`/`open`/`access` imports of ART's libraries return `ENOENT` for oat artifacts under `/data`. Covers read-only paths, unusual layouts and DEX opened mid-run. |
-| `hide.self_remap` | bool | `true` | After hooking, re-map this module's own pages into anonymous memory so `/proc/self/maps` no longer shows its path. Same addresses, nothing else touched. The host's own `libzygisk.so` stays visible on Zygisk Next; see [threat-model.md](threat-model.md). |
+| `hide.self_remap` | bool | `true` | After hooking, re-map this module's own pages into anonymous memory so `/proc/self/maps` no longer shows its path. Same addresses. Then the same for every private mapping of a file under `/data/adb/` (Zygisk Next's `libzygisk.so`, which stays mapped by path in a process where a module stays loaded). See [threat-model.md](threat-model.md). |
 | `log.enabled` | bool | `false` | Write a per-launch log file (below). |
 | `log.verbose` | bool | `false` | Include `DEBUG` lines (per-method patch results, each hidden oat path, each overridden verdict). |
 

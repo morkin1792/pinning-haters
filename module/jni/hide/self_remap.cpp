@@ -94,7 +94,77 @@ __attribute__((no_sanitize("address", "undefined"))) void copy_pages(void* dst, 
     for (size_t i = 0; i < len / sizeof(uintptr_t); i++) d[i] = s[i];
 }
 
+// Replaces each mapping with an anonymous copy at the same address. Returns how many were replaced.
+int remap_all(const Mapping* maps, int count) {
+    int done = 0;
+    for (int i = 0; i < count; i++) {
+        const Mapping& m = maps[i];
+        const size_t len = m.end - m.start;
+        if (m.prot == PROT_NONE) {
+            if (mmap(reinterpret_cast<void*>(m.start), len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) !=
+                MAP_FAILED)
+                done++;
+            continue;
+        }
+        void* copy = mmap(nullptr, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (copy == MAP_FAILED) break;
+        if (m.prot & PROT_READ) copy_pages(copy, m.start, len);
+        if (mprotect(copy, len, m.prot) != 0) {
+            munmap(copy, len);
+            continue;
+        }
+        if (mremap(copy, len, len, MREMAP_MAYMOVE | MREMAP_FIXED, reinterpret_cast<void*>(m.start)) == MAP_FAILED) {
+            munmap(copy, len);
+            continue;
+        }
+        done++;
+    }
+    return done;
+}
+
+// Every file-backed mapping whose path lies under `prefix`, readable or not. Shared mappings are
+// left alone: a private copy of a shared mapping would stop seeing the other side's writes.
+int mappings_under(const char* prefix, Mapping* out, int max) {
+    const int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    static char buf[256 * 1024];
+    ssize_t n = 0, got;
+    while (n < static_cast<ssize_t>(sizeof(buf) - 1) && (got = read(fd, buf + n, sizeof(buf) - 1 - n)) > 0) n += got;
+    close(fd);
+    buf[n] = 0;
+    int count = 0;
+    const size_t plen = strlen(prefix);
+    for (char* line = buf; line && *line && count < max;) {
+        char* nl = strchr(line, '\n');
+        if (nl) *nl = 0;
+        uintptr_t start, end;
+        char perms[8] = {};
+        int consumed = 0;
+        if (sscanf(line, "%lx-%lx %7s %*x %*s %*u%n", &start, &end, perms, &consumed) == 3 && consumed) {
+            const char* name = line + consumed;
+            while (*name == ' ') name++;
+            if (strncmp(name, prefix, plen) == 0 && perms[3] == 'p') {
+                const int prot = (perms[0] == 'r' ? PROT_READ : 0) | (perms[1] == 'w' ? PROT_WRITE : 0) |
+                                 (perms[2] == 'x' ? PROT_EXEC : 0);
+                out[count++] = {start, end, prot};
+            }
+        }
+        if (nl) *nl = '\n';
+        line = nl ? nl + 1 : nullptr;
+    }
+    return count;
+}
+
 }  // namespace
+
+int remap_files_under(const char* prefix) {
+    Mapping maps[64];
+    const int count = mappings_under(prefix, maps, 64);
+    if (count == 0) return 0;
+    const int done = remap_all(maps, count);
+    PH_LOGI("[hide] %d/%d mappings of files under %s now anonymous (the Zygisk host's library)", done, count, prefix);
+    return done;
+}
 
 int remap_self() {
     Mapping maps[16];
