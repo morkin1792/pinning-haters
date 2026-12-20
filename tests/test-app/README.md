@@ -32,15 +32,18 @@ cd tests/test-app && gradle assembleDebug          # or ./gradlew after `gradle 
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`tools/fetch_testapp_deps.sh <dir> --openssl 3.4.1` downloads the runtime jars from Maven
-Central and builds the static OpenSSL with the NDK (about a minute); CI does exactly that and
-publishes the APK as the `pinning-haters-test-app` artifact.
+`tools/fetch_testapp_deps.sh <dir> --openssl 3.4.1` downloads the runtime jars and the Cronet
+AARs from Maven Central and builds OpenSSL (`shared`) with the NDK (about a minute); CI does
+exactly that and publishes the APK as the `pinning-haters-test-app` artifact.
 
 Without Gradle, `build_manual.sh` does the same with `aapt2` + `javac` + `d8` + `apksigner`:
-`BUILD_TOOLS`, `ANDROID_JAR` and `JARS_DIR` (the OkHttp, Okio and Kotlin stdlib jars) are
-required; `ANDROID_NDK_HOME` adds the native helpers, and `OPENSSL_DIR` (an OpenSSL 3.x tree
-configured with `./Configure android-arm64 no-shared` and built with `make build_libs`) adds
-`libtestossl.so` for the `static_openssl` check.
+`BUILD_TOOLS`, `ANDROID_JAR` and `JARS_DIR` (what `fetch_testapp_deps.sh` puts there: OkHttp, Okio,
+the Kotlin stdlib, the Cronet jars and `libcronet`) are required; `ANDROID_NDK_HOME` adds the
+native helpers, and `OPENSSL_DIR` (an OpenSSL 3.x tree configured with `./Configure
+android-arm64 shared` and built with `make build_libs`) adds `libtestossl.so` (`static_openssl`)
+and the shared `libssl.so`/`libcrypto.so` for `dynamic_openssl`. Without the shared libraries
+`dynamic_openssl` reports SKIP. The mutual-TLS server (`mtls/serve.sh`) also needs
+`make apps/openssl` in that tree.
 
 `MINIFY=1 ./build_manual.sh` runs R8 over the libraries (`minify.pro`), so OkHttp's classes lose
 their names as in a release build; `okhttp_pinner` must still PASS, through the string anchor.

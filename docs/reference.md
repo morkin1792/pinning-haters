@@ -40,9 +40,10 @@ decides which primitive each surface uses: [detection-model.md](detection-model.
 ## Host tiers
 
 The host module manager decides whether its own `libzygisk.so` is visible in the target's memory
-map. With `hide.self_remap` the module hides its own mapping and then every private mapping of a
-file under `/data/adb/`, which is how Zygisk Next's `libzygisk.so` shows up in a process where a
-module stays loaded.
+map. With `hide.self_remap` the module hides its own mapping and then the host's library (the one
+the host calls into the module from, when it lies under `/data/adb/`), which is how Zygisk Next's
+`libzygisk.so` shows up in a process where a module stays loaded. Other modules' libraries are left
+alone.
 
 | Host | Our `.so` in `/proc/self/maps` | Tier |
 |---|---|---|
@@ -121,8 +122,14 @@ The complete schema is `examples/config.example.json`:
   "packages": {
     "com.example.targetapp": {},
     "com.example.hardened": { "stealth": "balanced" },
-    "com.example.ignoresproxy": { "redirect": "192.168.1.10:8081" }
+    "com.example.ignoresproxy": { "redirect": "192.168.1.10:8081" },
+    "com.example.oddports": { "redirect": "192.168.1.10:8081", "redirect_ports": [8443, 9443] },
+    "com.example.noextraconnection": { "redirect": "192.168.1.10:8081", "real_chain": false },
+    "com.example.mutualtls": { "export_client_cert": true },
+    "com.example.unitygame": { "redirect": "192.168.1.10:8081", "trust_proxy_ca": true }
   },
+  "real_chain": true,
+  "real_chain_proxy": "",
   "relax_hostname_verification": false,
   "surfaces": {
     "platform_tls": true,
@@ -161,7 +168,7 @@ The complete schema is `examples/config.example.json`:
 | `surfaces.foreign_runtime` | bool | `true` | Runtimes that are not Java: Unity IL2CPP (`unity_il2cpp`: every `CertificateHandler` accepts). Mono has no backend yet. Flutter pin plugins are Java and live under `java_dex`. |
 | `aot.evict_oat` | bool | `true` | The companion deletes the package's oat artifacts before replying. Required for the DEX path to work across `bg-dexopt`; see [known-limitations.md](known-limitations.md) for the startup cost. |
 | `aot.stat_hook_fallback` | bool | `true` | In-process GOT hooks on the `stat`/`open`/`access` imports of ART's libraries return `ENOENT` for oat artifacts under `/data`. Covers read-only paths, unusual layouts and DEX opened mid-run. |
-| `hide.self_remap` | bool | `true` | After hooking, re-map this module's own pages into anonymous memory so `/proc/self/maps` no longer shows its path. Same addresses. Then the same for every private mapping of a file under `/data/adb/` (Zygisk Next's `libzygisk.so`, which stays mapped by path in a process where a module stays loaded). See [threat-model.md](threat-model.md). |
+| `hide.self_remap` | bool | `true` | After hooking, re-map this module's own pages into anonymous memory so `/proc/self/maps` no longer shows its path. Same addresses. Then the same for the Zygisk host's own library (Zygisk Next's `libzygisk.so`, which stays mapped by path in a process where a module stays loaded), found by where the host called into the module from. See [threat-model.md](threat-model.md). |
 | `log.enabled` | bool | `false` | Write a per-launch log file (below). |
 | `log.verbose` | bool | `false` | Include `DEBUG` lines (per-method patch results, each hidden oat path, each overridden verdict). |
 
@@ -217,11 +224,14 @@ reference, the surface-to-tier table and a triage walkthrough are in [coverage.m
 
 For **targeted packages, no CA installation is needed.** The conscrypt wrap accepts any chain the
 proxy presents, and the bundled-TLS hooks disable verification outright. The hostname in the proxy's
-certificate still has to match, which any interception proxy does by construction.
+certificate still has to match, which any interception proxy does by construction. The exception is
+a stack that reads the system CA files itself (Unity, Go): for those, `trust_proxy_ca` puts the
+proxy's CA in that one app's view of the system CA folder, automatically
+([below](#the-proxys-ca-for-system-store-apps-trust_proxy_ca)).
 
 For broad interception of apps you have *not* targeted, install your proxy's CA as a **system CA**
-with a dedicated CA-certificate module. That modifies no app process and is quieter than listing
-every package here. pinning-haters does not do this and will not.
+with a dedicated CA-certificate module. That is outside this module's scope: it changes what every
+app trusts, not one targeted app.
 
 ## Apps that ignore the system proxy
 

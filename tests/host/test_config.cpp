@@ -114,6 +114,8 @@ int main(int argc, char** argv) {
     CHECK(config::parse(R"({"packages":{"a.b":{"trust_proxy_ca":true},"c.d":{"trust_proxy_ca":false},"e.f":{}}})", &cfg));
     CHECK(cfg.packages["a.b"].trust_proxy_ca == 1 && cfg.packages["c.d"].trust_proxy_ca == 0 && cfg.packages["e.f"].trust_proxy_ca == -1);
     CHECK(!config::parse(R"({"packages":{"a.b":{"trust_proxy_ca":"auto"}}})", &cfg) && cfg.packages["a.b"].trust_proxy_ca == -1);
+    CHECK(!config::parse(R"({"log":true})", &cfg) && cfg.error.find("'log' must be an object") != std::string::npos);
+    CHECK(!config::parse(R"({"packages":{"x":true}})", &cfg) && cfg.error.find("'packages.x' must be an object") != std::string::npos);
     // Comments are tolerated (people annotate their config).
     CHECK(config::parse("{\n // targets\n \"packages\": {\"z\": {}}\n}", &cfg));
     CHECK(cfg.packages.count("z") == 1);

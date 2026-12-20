@@ -20,7 +20,7 @@ The host is example.org unless the launch intent says otherwise:
 
 ## Build
 
-Only the two scripts live here; the Unity project around them is not checked in (it is large and
+Only the scripts live here; the Unity project around them is not checked in (it is large and
 version-bound). Built with Unity 6000.7.0f1 and Android Build Support:
 
 1. Create a project from the Universal 3D template and switch the build profile to Android.

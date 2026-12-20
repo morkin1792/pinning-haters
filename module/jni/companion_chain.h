@@ -8,6 +8,8 @@
 // see <https://www.gnu.org/licenses/> for details.
 #pragma once
 
+#include <stdint.h>
+
 // Companion side of real_chain: fetch the certificate chain a server really presents.
 namespace ph::chain {
 // Takes ownership of the request pipe and answers ChainRequests on a detached thread until the app
@@ -16,7 +18,9 @@ namespace ph::chain {
 // /data/adb/pinning_haters/client_certs/<package>/.
 // `proxy` is "ip:port" of an HTTP CONNECT proxy to fetch chains through, or "" for direct.
 // `redirect` is the package's interception proxy ("ip:port" or ""), the source of its CA.
-void serve(int request_fd, int pid, unsigned uid, const char* package, const char* proxy, const char* redirect);
+// `flags`/`flags2`: what the companion granted this process (Decision); other request kinds end the channel.
+void serve(int request_fd, int pid, unsigned uid, const char* package, const char* proxy, const char* redirect,
+           uint8_t flags, uint32_t flags2);
 // Does the package ship a library whose TLS trusts the system CA files directly (Unity, Go)?
 bool reads_system_ca_files(const char* package);
 }  // namespace ph::chain

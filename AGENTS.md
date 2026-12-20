@@ -1273,7 +1273,7 @@ proxy setting is no longer used. Still a fixed port list; see the `ponytail:` no
 
 The conscrypt wrap keeps the app's `TrustManager` running so that "was my trust manager called?"
 passes. TrustKit's `PinningTrustManager` turns its rejection into a report: `BackgroundReporter`
-POSTs the served chain (the proxy's CA included) to every `report-uri`, plus Data Theorem's endpoint
+POSTs the served chain (the proxy's CA included) to every `report-uri`, plus TrustKit's default report endpoint
 unless the app opts out, and broadcasts it in-process. Seen on the K20 against the demo app: one POST
 to `overmind.datatheorem.com/trustkit/report` per intercepted TrustKit connection. That is an
 off-device, on-by-default interception signal, worse than anything the wrap avoids, so
@@ -1500,7 +1500,10 @@ Rules that follow:
 - Hiding the host is ours to do when the host leaves itself visible *because we stay loaded*. The
   cost of being targeted must not include traces that an untargeted process does not have.
 - Only private mappings are copied; a shared mapping would stop seeing the other side's writes.
-  Nothing outside `/data/adb/` is touched.
+  Only the host's own library is touched (found by where the host called `preAppSpecialize` from,
+  and only when it lies under `/data/adb/`). The first version took every private mapping under
+  `/data/adb/`, which also copied other modules' writable data while their threads could be writing
+  it (review of 2026-12-20); their libraries are theirs to hide.
 - What remains: two anonymous executable regions (ours and the host's text). That is the next
   signal an anti-cheat could use; a mapping that looks like an ordinary library would be the step
   after, and is not taken until an app shows the need.

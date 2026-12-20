@@ -84,12 +84,10 @@ bool leaf_dns_name(const uint8_t* der, size_t len, char* out, size_t out_size) {
     p += hdr;
     left = n;
     while (left > 0 && tlv(p, left, &tag, &hdr, &n)) {
-        if (tag == 0x82 && n > 0) {  // [2] dNSName
+        // [2] dNSName. A wildcard names no host (fetching the parent domain could bring back another
+        // chain), so the first exact name is taken.
+        if (tag == 0x82 && n > 0 && p[hdr] != '*') {
             const char* name = reinterpret_cast<const char*>(p + hdr);
-            if (n > 2 && name[0] == '*' && name[1] == '.') {
-                name += 2;
-                n -= 2;
-            }
             if (n == 0 || n >= out_size) return false;
             for (size_t i = 0; i < n; i++) {
                 const char c = name[i];

@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -264,6 +265,7 @@ constexpr uid_t AID_USER_OFFSET = 100000;
 pthread_mutex_t g_redirect_lock = PTHREAD_MUTEX_INITIALIZER;
 // What this companion process installed. The rules themselves live in the kernel until reboot.
 std::map<uid_t, std::string> g_redirects;
+std::set<uid_t> g_redirect_seen;  // uids synced since this companion started
 
 // Runs a shell script as root and returns what it printed. Reading the answer instead of the exit
 // status keeps this independent of the host's SIGCHLD disposition.
@@ -320,11 +322,16 @@ std::string sync_redirect(uid_t uid, const std::string& dest, const std::vector<
     std::string spec = dest;
     for (size_t i = 0; !dest.empty() && i < extra_ports.size(); i++) spec += (i ? "," : "+") + std::to_string(extra_ports[i]);
     std::string state = dest.empty() ? "off" : spec;
+    const bool first_sync = g_redirect_seen.insert(uid).second;
     if (dest.empty()) {
         if (it != g_redirects.end()) {
             run_script(redirect_remove_script(uid));
             g_redirects.erase(it);
             note("redirect: removed for uid %u", uid);
+        } else if (first_sync) {
+            // Rules a previous companion installed (it restarted with the module or the root
+            // daemon) are unknown to this one; remove whatever is there once.
+            run_script(redirect_remove_script(uid));
         }
     } else if (uid % AID_USER_OFFSET < AID_APP_START || uid % AID_USER_OFFSET > AID_APP_END) {
         state = "skipped(not an app uid)";
@@ -397,7 +404,7 @@ void companion_main(int client) {
             request = recv_fd(client);
         if (request >= 0)
             chain::serve(request, cred.pid, req.uid, safe_package_name(req.package) ? req.package : "unknown",
-                         cfg.real_chain_proxy.c_str(), pkg.redirect.c_str());
+                         cfg.real_chain_proxy.c_str(), pkg.redirect.c_str(), d.flags, d.flags2);
         else note("real_chain channel from %s not established (errno=%d)", req.package, errno);
     }
     if (!(d.flags & FLAG_LOG_ENABLED)) {

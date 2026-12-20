@@ -249,10 +249,14 @@ int chain_swap_checks() {
     const uint8_t san[] = {0x30, 0x16, 0x06, 0x03, 0x55, 0x1d, 0x11, 0x04, 0x0f, 0x30, 0x0d, 0x82, 0x0b,
                            'e',  'x',  'a',  'm',  'p',  'l',  'e',  '.',  'c',  'o',  'm'};
     CHECK(leaf_dns_name(san, sizeof(san), host, sizeof(host)) && strcmp(host, "example.com") == 0);
-    // critical flag, an rfc822Name first, then a wildcard dNSName.
+    // critical flag, an rfc822Name first, then a wildcard dNSName only: no host.
     const uint8_t san2[] = {0x06, 0x03, 0x55, 0x1d, 0x11, 0x01, 0x01, 0xff, 0x04, 0x0d, 0x30, 0x0b,
                             0x81, 0x02, 'a',  'b',  0x82, 0x05, '*',  '.',  'a',  '.',  'b'};
-    CHECK(leaf_dns_name(san2, sizeof(san2), host, sizeof(host)) && strcmp(host, "a.b") == 0);
+    CHECK(!leaf_dns_name(san2, sizeof(san2), host, sizeof(host)));
+    // a wildcard, then an exact name: the exact one.
+    const uint8_t san3[] = {0x06, 0x03, 0x55, 0x1d, 0x11, 0x04, 0x10, 0x30, 0x0e,
+                            0x82, 0x05, '*',  '.',  'a',  '.',  'b',  0x82, 0x05, 'x',  '.',  'a',  '.',  'b'};
+    CHECK(leaf_dns_name(san3, sizeof(san3), host, sizeof(host)) && strcmp(host, "x.a.b") == 0);
     CHECK(!leaf_dns_name(san, sizeof(san), host, 5));          // does not fit
     CHECK(!leaf_dns_name(san, sizeof(san) - 4, host, sizeof(host)));  // truncated: length runs past the end
     const uint8_t bad[] = {0x06, 0x03, 0x55, 0x1d, 0x11, 0x04, 0x06, 0x30, 0x04, 0x82, 0x02, 'a', '/'};

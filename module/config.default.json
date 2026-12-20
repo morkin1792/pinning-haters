@@ -7,7 +7,7 @@
     "platform_tls": true,
     "java_dex": true,
     "bundled_tls": true,
-    "foreign_runtime": false
+    "foreign_runtime": true
   },
   "aot": {
     "evict_oat": true,

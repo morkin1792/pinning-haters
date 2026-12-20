@@ -54,7 +54,8 @@ EXPECT = {
     "okhttp_pinner":         (F, P, P, P),
     "okhttp_real_pins":      (P, P, P, P),
     "untrusted_chain":       (F, P, P, P),
-    "post_handshake_digest": (P, P, F, P),
+    # Untargeted it fails before its own check: the fixture's NSC pins the test host to a wrong key.
+    "post_handshake_digest": (F, P, F, P),
     "static_openssl":        (F, P, P, P),
     "dynamic_openssl":       (None, None, F, P),
     "cronet_pins":           (F, P, P, P),
@@ -77,6 +78,20 @@ NEEDS_DIRECT = {"untargeted", "targeted", "proxy+real_chain"}
 NEEDS_PROXY = {"proxy", "proxy+real_chain"}
 
 
+def strip_comments(text):
+    """The module accepts // and /* */ comments in config.json; Python's json does not."""
+    return re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', lambda m: m.group(0) if m.group(0).startswith('"') else "",
+                  text, flags=re.S)
+
+
+def fixture_of(check):
+    if check.startswith("dart_"):
+        return FLUTTER
+    if check.startswith(("unity_", "dotnet_", "csharp_")):
+        return UNITY
+    return TESTAPP
+
+
 class Phone:
     def __init__(self, serial):
         self.serial = serial
@@ -92,7 +107,7 @@ class Phone:
 
     def read_config(self):
         text = self.su("cat " + CONFIG)
-        return json.loads(text) if text.strip() else {"version": 2, "packages": {}}
+        return json.loads(strip_comments(text)) if text.strip() else {"version": 2, "packages": {}}
 
     def write_config(self, cfg):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
@@ -187,6 +202,10 @@ def scenario_config(base, scenario, proxy, fetch_proxy):
     cfg.setdefault("log", {})["enabled"] = True
     if fetch_proxy:
         cfg["real_chain_proxy"] = fetch_proxy
+    # The phone owner's global choices (stealth tier, surfaces switched off) would skew every row:
+    # the matrix measures the module's defaults.
+    for key in ("stealth", "surfaces", "aot", "hide", "relax_hostname_verification", "real_chain"):
+        cfg.pop(key, None)
     for package in (TESTAPP, FLUTTER, UNITY):
         cfg["packages"].pop(package, None)
         if scenario == "untargeted":
@@ -218,10 +237,15 @@ def main():
     if "device" not in phone.adb("get-state"):
         sys.exit("adb does not see %s as an authorised device" % serial)
 
+    original = phone.read_config()  # before anything changes on the phone: a parse error stops here
+    stay_on = phone.sh("settings get global stay_on_while_plugged_in").strip()
     phone.sh("svc power stayon true; input keyevent KEYCODE_WAKEUP; sleep 1; input keyevent 82" + ("; input text %s; input keyevent 66" % args.pin if args.pin else ""))
     for apk in (args.testapp, args.flutterapp, args.unityapp):
         if apk:
-            phone.adb("install", "-r", apk, timeout=300)
+            out = subprocess.run(["adb", "-s", serial, "install", "-r", apk], capture_output=True, text=True, timeout=300)
+            if "Success" not in out.stdout:
+                phone.sh("settings put global stay_on_while_plugged_in " + (stay_on if stay_on.isdigit() else "0"))
+                sys.exit("installing %s failed: %s" % (apk, (out.stdout + out.stderr).strip()[-300:]))
     model = phone.sh("getprop ro.product.model").strip()
     release = phone.sh("getprop ro.build.version.release").strip()
     api = phone.sh("getprop ro.build.version.sdk").strip()
@@ -234,7 +258,6 @@ def main():
     if flutter_pin:
         save_flutter_pin(phone, args.flutter_host, flutter_pin)
 
-    original = phone.read_config()
     results, cover, skipped = {}, {}, {}
     try:
         for scenario in SCENARIOS:
@@ -262,7 +285,7 @@ def main():
             results[scenario] = verdicts
     finally:
         phone.write_config(original)
-        phone.sh("svc power stayon false")
+        phone.sh("settings put global stay_on_while_plugged_in " + (stay_on if stay_on.isdigit() else "0"))
 
     out = ["## %s, Android %s (API %s), module %s" % (model, release, api, version), ""]
     out.append("Direct internet from the phone: %s. Proxy: %s. Real chains fetched %s." % (
@@ -277,8 +300,11 @@ def main():
         out.append("The Unity fixture is not installed (--unityapp); its checks are missing below.")
     out += ["", "| check | " + " | ".join(SCENARIOS) + " |", "|---|" + "---|" * len(SCENARIOS)]
     mismatches = 0
+    installed = {TESTAPP: have_test, FLUTTER: have_flutter, UNITY: have_unity}
     for check, expected in EXPECT.items():
-        if not any(check in results.get(s, {}) for s in SCENARIOS):
+        # A fixture that is installed but logged nothing for a check is a failure to report, not a
+        # row to drop (a crash, or an older fixture without that check).
+        if not installed[fixture_of(check)] or len(skipped) == len(SCENARIOS):
             continue
         cells = []
         for i, scenario in enumerate(SCENARIOS):

@@ -23,6 +23,7 @@ does not look.
 | Client certificate (`export_client_cert`) | For servers that demand a certificate from the app (mutual TLS): the app's certificate and private key are saved so you can load them into your proxy. | A private key is written to a root-only folder on the phone. It only works when the key is ordinary app data; a key kept in the phone's secure hardware cannot be copied by anything. |
 | Logs (`log.enabled`) | A per-launch report of what was found and what was patched, and the reason when something was not. | One extra file handle inside the app while it runs, and files on the phone (root-only). |
 | Relaxed host names (`relax_hostname_verification`) | A proxy certificate with the wrong name is accepted. | Rarely needed. Two more patched methods. |
+| Unity games' own pinning (`foreign_runtime`, on) | A Unity game that pins in C#, with a `CertificateHandler` or with .NET's `HttpClient`/`ServicePointManager` callbacks, accepts the proxy. | Every such handler in that game accepts any certificate, the same as every other pin the module turns off. A short-lived thread waits for Unity's runtime to start (under a second), makes the change and exits. |
 
 ## What no option here does
 
@@ -33,5 +34,4 @@ does not look.
 | The app quits or shows "rooted device" before any traffic | That is root or tamper detection, not pinning. | A separate module (rootcheck-haters). |
 | The server answers the app but not the proxy, with pinning off | Either the server wants a client certificate (the log says so), or it recognises the proxy by how it talks TLS. | Export the client certificate; for the second case change the proxy's TLS settings. |
 | The body is unreadable although TLS is open | The app encrypts its payload itself. | That is a different problem (payload encryption), not pinning. |
-| Unity games' own pinning (`foreign_runtime`, on) | A Unity game that pins in C#, with a `CertificateHandler` or with .NET's `HttpClient`/`ServicePointManager` callbacks, accepts the proxy. | Every such handler in that game accepts any certificate, the same as every other pin the module turns off. A short-lived thread waits for Unity's runtime to start (under a second), makes the change and exits. |
 | Go or Rust networking, or TLS built into the app's own library | Their certificate code is inside the app's machine code; reaching it means changing that code, which is the loud kind of hook this module avoids by default. | Not supported yet. The log names the stack when it sees one. |

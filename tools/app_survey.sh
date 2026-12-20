@@ -18,11 +18,15 @@ cfg=/data/adb/pinning_haters/config.json
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 put() { adb push "$1" /data/local/tmp/ph-survey.json >/dev/null; adb shell "su -c 'cp /data/local/tmp/ph-survey.json $cfg && chmod 600 $cfg && rm /data/local/tmp/ph-survey.json'"; }
 adb shell "su -c 'cat $cfg'" > "$tmp/before.json"
-trap 'put "$tmp/before.json"; adb shell "svc power stayon false"; rm -rf "$tmp"' EXIT
+stay_on=$(adb shell settings get global stay_on_while_plugged_in | tr -dc 0-9); stay_on=${stay_on:-0}
+trap 'put "$tmp/before.json"; adb shell "settings put global stay_on_while_plugged_in $stay_on"; rm -rf "$tmp"' EXIT
 python3 - "$tmp" "$proxy" "$@" <<'PY'
-import json, sys
+import json, re, sys
 tmp, proxy, apps = sys.argv[1], sys.argv[2], sys.argv[3:]
-cfg = json.load(open(tmp + "/before.json"))
+text = open(tmp + "/before.json").read()
+# The module accepts // and /* */ comments; json does not.
+text = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', lambda m: m.group(0) if m.group(0).startswith('"') else "", text, flags=re.S)
+cfg = json.loads(text) if text.strip() else {"version": 2, "packages": {}}
 for app in apps:
     cfg.setdefault("packages", {}).setdefault(app, {})["redirect"] = proxy
 cfg.setdefault("log", {})["enabled"] = True

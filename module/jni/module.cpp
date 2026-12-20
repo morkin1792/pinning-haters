@@ -43,6 +43,8 @@ public:
     }
 
     void preAppSpecialize(zygisk::AppSpecializeArgs* args) override {
+        // The host's own code called this: an address inside the Zygisk host's library.
+        host_pc_ = __builtin_return_address(0);
         fd_ = -1;
         chain_request_ = -1;
         target_ = false;
@@ -68,13 +70,18 @@ public:
         target_ = true;
         // real_chain request pipe, same SELinux reasoning as the log pipe below; replies come back
         // into this process's memory (tls/peer_chain.cpp).
+        // The companion receives the descriptors in a fixed order (request pipe, then log pipe), so a
+        // request pipe it expects but does not get means no log pipe either.
+        bool channel_order_ok = true;
         if ((decision_.flags & (ph::FLAG_REAL_CHAIN | ph::FLAG_CLIENT_CERT)) || (decision_.flags2 & ph::FLAG2_PROXY_CA)) {
+            channel_order_ok = false;
             int rq[2];
             if (pipe2(rq, O_CLOEXEC) == 0) {
                 if (ph::send_fd(fd, rq[0])) {
                     fcntl(rq[1], F_SETFL, O_NONBLOCK);
                     chain_request_ = rq[1];
                     api_->exemptFd(chain_request_);
+                    channel_order_ok = true;
                 } else {
                     close(rq[1]);
                 }
@@ -87,7 +94,7 @@ public:
         // on device). A pipe created here — by the zygote-labelled process — is writable from the
         // app domain afterwards, so we create it and hand the READ end to the companion. The write
         // end is the only descriptor we keep.
-        if (decision_.flags & ph::FLAG_LOG_ENABLED) {
+        if ((decision_.flags & ph::FLAG_LOG_ENABLED) && channel_order_ok) {
             int pipe_fds[2];
             if (pipe2(pipe_fds, O_CLOEXEC) == 0) {
                 const bool handed_over = ph::send_fd(fd, pipe_fds[0]);
@@ -113,11 +120,13 @@ public:
         // (originals, DEX table), and a write landing between a page's copy and its mremap would be lost.
         if (decision_.flags & ph::FLAG_SELF_REMAP) {
             ph::hide::remap_self();
-            ph::hide::remap_files_under("/data/adb/");
+            // Only when the host is not us: on Magisk the call comes from the daemon-injected loader.
+            if (host_pc_) ph::hide::remap_library_at(host_pc_, "/data/adb/");
         }
         ph::tls::real_chain_init(chain_request_, decision_.flags & ph::FLAG_REAL_CHAIN);
         // Before any app code: the CA files must already be in place when the app first reads them.
-        if (decision_.flags2 & ph::FLAG2_PROXY_CA) ph::tls::request_proxy_ca();
+        if (decision_.flags2 & ph::FLAG2_PROXY_CA)
+            ph::tls::request_proxy_ca(decision_.flags & (ph::FLAG_REAL_CHAIN | ph::FLAG_CLIENT_CERT));
         ph::hooks::install(decision_);
         // DLCLOSE_MODULE_LIBRARY is never set here: our replacement functions live in this library.
     }
@@ -131,6 +140,7 @@ private:
     JNIEnv* env_ = nullptr;
     int fd_ = -1;  // log channel, or -1
     int chain_request_ = -1;  // real_chain: request pipe (write end), or -1
+    void* host_pc_ = nullptr;
     bool target_ = false;
     ph::ipc::Decision decision_{};
 };

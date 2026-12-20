@@ -33,19 +33,39 @@ struct Mapping {
 // this very function, so no name is assumed: on Magisk the mapping is a memfd with an invented
 // name, on Zygisk Next it is the module file. Gap entries (---p) count too: bionic reserves the
 // whole span under the library's name and those lines would still give the path away.
+// The whole of /proc/self/maps, NUL-terminated, in a malloc'd buffer (nullptr on failure). Large
+// app processes have several thousand lines; a fixed buffer would silently miss the high ones.
+char* read_maps() {
+    const int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return nullptr;
+    size_t cap = 256 * 1024, n = 0;
+    char* buf = static_cast<char*>(malloc(cap));
+    ssize_t got = 0;
+    while (buf && (got = read(fd, buf + n, cap - 1 - n)) > 0) {
+        n += static_cast<size_t>(got);
+        if (n == cap - 1) {
+            char* bigger = static_cast<char*>(realloc(buf, cap * 2));
+            if (!bigger) {
+                free(buf);
+                buf = nullptr;
+                break;
+            }
+            buf = bigger;
+            cap *= 2;
+        }
+    }
+    close(fd);
+    if (buf) buf[n] = 0;
+    return buf;
+}
+
 int own_mappings(Mapping* out, int max, char* path, size_t path_size, bool* bionic_knows_us, bool* anonymous) {
     const auto here = reinterpret_cast<uintptr_t>(&remap_self);
     Dl_info info{};
     *bionic_knows_us = dladdr(reinterpret_cast<void*>(&remap_self), &info) != 0 && info.dli_fname != nullptr;
 
-    const int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return 0;
-    // One read: the file is small and a line split across reads is not worth the loop.
-    static char buf[256 * 1024];
-    ssize_t n = 0, got;
-    while (n < static_cast<ssize_t>(sizeof(buf) - 1) && (got = read(fd, buf + n, sizeof(buf) - 1 - n)) > 0) n += got;
-    close(fd);
-    buf[n] = 0;
+    char* buf = read_maps();
+    if (!buf) return 0;
 
     path[0] = 0;
     char ours_dev[16] = {};
@@ -81,8 +101,12 @@ int own_mappings(Mapping* out, int max, char* path, size_t path_size, bool* bion
             if (nl) *nl = '\n';
             line = nl ? nl + 1 : nullptr;
         }
-        if (pass == 0 && !*path) return 0;
+        if (pass == 0 && !*path) {
+            free(buf);
+            return 0;
+        }
     }
+    free(buf);
     return count;
 }
 
@@ -122,47 +146,64 @@ int remap_all(const Mapping* maps, int count) {
     return done;
 }
 
-// Every file-backed mapping whose path lies under `prefix`, readable or not. Shared mappings are
-// left alone: a private copy of a shared mapping would stop seeing the other side's writes.
-int mappings_under(const char* prefix, Mapping* out, int max) {
-    const int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return 0;
-    static char buf[256 * 1024];
-    ssize_t n = 0, got;
-    while (n < static_cast<ssize_t>(sizeof(buf) - 1) && (got = read(fd, buf + n, sizeof(buf) - 1 - n)) > 0) n += got;
-    close(fd);
-    buf[n] = 0;
+// Every private mapping of the file that contains `addr` (same path, device and inode). Shared
+// mappings are left alone: a private copy of a shared mapping would stop seeing the other side's
+// writes.
+int mappings_of(uintptr_t addr, Mapping* out, int max, char* path, size_t path_size) {
+    char* buf = read_maps();
+    if (!buf) return 0;
+    path[0] = 0;
+    char want_dev[16] = {};
+    unsigned long want_inode = 0;
     int count = 0;
-    const size_t plen = strlen(prefix);
-    for (char* line = buf; line && *line && count < max;) {
-        char* nl = strchr(line, '\n');
-        if (nl) *nl = 0;
-        uintptr_t start, end;
-        char perms[8] = {};
-        int consumed = 0;
-        if (sscanf(line, "%lx-%lx %7s %*x %*s %*u%n", &start, &end, perms, &consumed) == 3 && consumed) {
-            const char* name = line + consumed;
-            while (*name == ' ') name++;
-            if (strncmp(name, prefix, plen) == 0 && perms[3] == 'p') {
-                const int prot = (perms[0] == 'r' ? PROT_READ : 0) | (perms[1] == 'w' ? PROT_WRITE : 0) |
-                                 (perms[2] == 'x' ? PROT_EXEC : 0);
-                out[count++] = {start, end, prot};
+    for (int pass = 0; pass < 2; pass++) {
+        for (char* line = buf; line && *line && count < max;) {
+            char* nl = strchr(line, '\n');
+            if (nl) *nl = 0;
+            uintptr_t start, end;
+            char perms[8] = {}, dev[16] = {};
+            unsigned long inode = 0;
+            int consumed = 0;
+            if (sscanf(line, "%lx-%lx %7s %*x %15s %lu%n", &start, &end, perms, dev, &inode, &consumed) == 5) {
+                const char* name = line + consumed;
+                while (*name == ' ') name++;
+                if (pass == 0 && addr >= start && addr < end && *name == '/') {
+                    snprintf(path, path_size, "%s", name);
+                    snprintf(want_dev, sizeof(want_dev), "%s", dev);
+                    want_inode = inode;
+                } else if (pass == 1 && *path && perms[3] == 'p' && inode == want_inode && strcmp(dev, want_dev) == 0 &&
+                           strcmp(name, path) == 0) {
+                    const int prot = (perms[0] == 'r' ? PROT_READ : 0) | (perms[1] == 'w' ? PROT_WRITE : 0) |
+                                     (perms[2] == 'x' ? PROT_EXEC : 0);
+                    out[count++] = {start, end, prot};
+                }
             }
+            if (nl) *nl = '\n';
+            line = nl ? nl + 1 : nullptr;
         }
-        if (nl) *nl = '\n';
-        line = nl ? nl + 1 : nullptr;
+        if (pass == 0 && !*path) break;
     }
+    free(buf);
     return count;
 }
 
 }  // namespace
 
-int remap_files_under(const char* prefix) {
+int remap_library_at(const void* addr, const char* required_prefix) {
     Mapping maps[64];
-    const int count = mappings_under(prefix, maps, 64);
-    if (count == 0) return 0;
+    char path[512];
+    const int count = addr ? mappings_of(reinterpret_cast<uintptr_t>(addr), maps, 64, path, sizeof(path)) : 0;
+    if (count == 0) {
+        PH_LOGD("[hide] the Zygisk host's code is not file-backed here; nothing to re-map");
+        return 0;
+    }
+    // The address could, in some host, be a trampoline in a system library; those are never touched.
+    if (strncmp(path, required_prefix, strlen(required_prefix)) != 0) {
+        PH_LOGD("[hide] the host's caller is in %s, not under %s; nothing re-mapped", path, required_prefix);
+        return 0;
+    }
     const int done = remap_all(maps, count);
-    PH_LOGI("[hide] %d/%d mappings of files under %s now anonymous (the Zygisk host's library)", done, count, prefix);
+    PH_LOGI("[hide] %d/%d mappings of %s (the Zygisk host's library) now anonymous", done, count, path);
     return done;
 }
 

@@ -118,8 +118,10 @@ void patch_dotnet_tls(const Api& api) {
         g_set_verify = reinterpret_cast<SetVerify>(*slot);
         if (!got::hook_slot(unity, slot, reinterpret_cast<void*>(&set_verify_hook))) return;
     } else {
-        // Heap memory: already writable.
-        g_set_verify = reinterpret_cast<SetVerify>(__atomic_exchange_n(slot, reinterpret_cast<void*>(&set_verify_hook), __ATOMIC_SEQ_CST));
+        // Heap memory: already writable. The original is recorded before the swap, so the wrapper
+        // never runs without it.
+        g_set_verify = reinterpret_cast<SetVerify>(*slot);
+        __atomic_store_n(slot, reinterpret_cast<void*>(&set_verify_hook), __ATOMIC_SEQ_CST);
     }
     PH_LOGI("[unity_il2cpp] .NET TLS (HttpClient, HttpWebRequest, SslStream) now accepts every certificate");
 }

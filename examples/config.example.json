@@ -7,9 +7,11 @@
     "com.example.ignoresproxy": { "redirect": "192.168.1.10:8081" },
     "com.example.oddports": { "redirect": "192.168.1.10:8081", "redirect_ports": [8443, 9443] },
     "com.example.noextraconnection": { "redirect": "192.168.1.10:8081", "real_chain": false },
-    "com.example.mutualtls": { "export_client_cert": true }
+    "com.example.mutualtls": { "export_client_cert": true },
+    "com.example.unitygame": { "redirect": "192.168.1.10:8081", "trust_proxy_ca": true }
   },
   "real_chain": true,
+  "real_chain_proxy": "",
   "relax_hostname_verification": false,
   "surfaces": {
     "platform_tls": true,

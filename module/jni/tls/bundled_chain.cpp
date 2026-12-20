@@ -51,6 +51,7 @@ struct Provider {
 struct Objects {
     void* leaf;   // X509*, borrowed by callers of the get0 getter
     void* stack;  // STACK_OF(X509)*, leaf first
+    bool tried;
 };
 
 pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -119,7 +120,8 @@ Objects objects_for(const Provider* p, const RealChain* chain) {
     pthread_mutex_lock(&g_lock);
     if (!g_objects) g_objects = new std::map<std::pair<const RealChain*, const Provider*>, Objects>();
     Objects& o = (*g_objects)[{chain, p}];
-    if (!o.leaf) {
+    if (!o.leaf && !o.tried) {
+        o.tried = true;  // a leaf the provider cannot parse is not retried (and its stack not rebuilt)
         o.leaf = parse(*p, chain->ders[0]);
         o.stack = p->sk_new_null();
         for (const std::string& der : chain->ders)

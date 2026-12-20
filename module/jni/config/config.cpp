@@ -86,6 +86,7 @@ bool parse(const std::string& text, Config* out) {
             out->error += "'packages' must be an object keyed by package name; ";
         } else {
             for (const auto& [name, rule] : v->items()) {
+                if (!rule.is_object()) out->error += "'packages." + name + "' must be an object (use {} for defaults); ";
                 PackageRule r;
                 if (const json* t = field(rule, "stealth")) {
                     if (!t->is_string() || !parse_tier(t->get<std::string>(), &r.tier))
@@ -136,6 +137,8 @@ bool parse(const std::string& text, Config* out) {
         if (!p->is_string() || (!p->get<std::string>().empty() && !parse_redirect(p->get<std::string>(), &out->real_chain_proxy)))
             out->error += "'real_chain_proxy' must be \"<ipv4>:<port>\"; ";
     }
+    for (const char* block : {"surfaces", "aot", "log"})
+        if (const json* b = field(root, block); b && !b->is_object()) out->error += std::string("'") + block + "' must be an object; ";
     if (const json* s = field(root, "surfaces")) {
         set_surface(&out->surfaces, SURFACE_PLATFORM_TLS, get_bool(*s, "platform_tls", true, out));
         set_surface(&out->surfaces, SURFACE_JAVA_DEX, get_bool(*s, "java_dex", true, out));

@@ -50,12 +50,20 @@ struct Provider {
     void (*cbb_cleanup)(Cbb* cbb);
     const char* (*get_servername)(const void* ssl, int type);
     void (*err_clear)();
+    void (*openssl_free)(void* p);  // optional
 };
 Provider g_p{};
 bool g_p_ok = false;
 pthread_once_t g_p_once = PTHREAD_ONCE_INIT;
 pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 std::set<std::string>* g_seen = nullptr;  // leaf DER of every certificate already handled
+
+// The PKCS#8 bytes hold the private key: wiped before the memory goes back (or stays, when this
+// libjavacrypto does not import OPENSSL_free).
+void forget_key(uint8_t* der, size_t len) {
+    memset(der, 0, len);
+    if (g_p.openssl_free) g_p.openssl_free(der);
+}
 
 template <typename F>
 void slot(const got::Library& lib, const char* symbol, F* out) {
@@ -75,6 +83,7 @@ void resolve() {
     slot(lib, "CBB_cleanup", &g_p.cbb_cleanup);
     slot(lib, "SSL_get_servername", &g_p.get_servername);
     slot(lib, "ERR_clear_error", &g_p.err_clear);
+    slot(lib, "OPENSSL_free", &g_p.openssl_free);
     g_p_ok = g_p.buffer_data && g_p.buffer_len && g_p.marshal_private_key && g_p.cbb_init && g_p.cbb_finish &&
              g_p.cbb_cleanup;
 }
@@ -124,9 +133,11 @@ void client_cert_presented(void* ssl, void* const* certs, size_t num_certs, void
         PH_LOGI("[client_cert] %s: the app presents a client certificate (%zu in the chain); the proxy needs it too. "
                 "Set export_client_cert for this package to save it",
                 host ? host : "?", num_certs);
-        return;  // ponytail: `der` (about 1 KiB, BoringSSL's allocator) is not freed; once per certificate
+        forget_key(der, der_len);
+        return;
     }
     append(&blob, der, der_len);
+    forget_key(der, der_len);
     for (size_t i = 0; i < num_certs; i++) append(&blob, g_p.buffer_data(certs[i]), g_p.buffer_len(certs[i]));
     const bool sent = channel_upload(ipc::MSG_CLIENT_CERT, host, blob.data(), blob.size());
     // The copy in `blob` held a private key: do not leave it in freed heap.

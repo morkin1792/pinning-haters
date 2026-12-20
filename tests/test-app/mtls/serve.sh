@@ -7,6 +7,8 @@
 #   tests/test-app/mtls/serve.sh start|stop
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+# The same phone as the matrix: PH_DEVICE, else ANDROID_SERIAL, else adb's only device.
+adb() { command adb ${PH_DEVICE:+-s "$PH_DEVICE"} "$@"; }
 dir=/data/local/tmp/ph-mtls
 case "${1:-start}" in
 stop)

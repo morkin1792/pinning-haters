@@ -53,7 +53,11 @@ struct alignas(8) ReplyBuffer {
     uint8_t body[ipc::CHAIN_MAX];
 };
 ReplyBuffer* g_reply = nullptr;
-pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;  // guards the channel and the cache
+// Two locks so a slow fetch never holds up a handshake whose chain is already cached: g_lock guards
+// the maps and is held only briefly; g_wire guards the channel (one request in flight, the reply
+// buffer) and is held across the wait for the companion.
+pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t g_wire = PTHREAD_MUTEX_INITIALIZER;
 
 // "host:port" → the real chain, or nullptr when the companion had none. Never freed: every TLS
 // stack borrows these bytes exactly as it borrows a session's own chain.
@@ -98,7 +102,7 @@ void close_channel() {
     g_request_fd = -1;
 }
 
-// Called with g_lock held, which is what keeps a message larger than PIPE_BUF in one piece. A pipe
+// Called with g_wire held, which is what keeps a message larger than PIPE_BUF in one piece. A pipe
 // whose reader is gone turns write() into SIGPIPE, which would kill the app: look first, every time.
 bool send_request(const ipc::ChainRequest& rq, const std::string& host, const uint8_t* blob = nullptr) {
     std::vector<uint8_t> msg(sizeof(rq) + host.size() + rq.blob_len);
@@ -146,7 +150,7 @@ const void* conscrypt_stack(const RealChain* chain) {
     return sk;
 }
 
-// Called with g_lock held. One request in flight at a time. The companion answers in order, so a
+// Called with g_wire held. One request in flight at a time. The companion answers in order, so a
 // late reply to a request that timed out lands before the next one's and is told apart by id.
 // ponytail: the wait polls every 2 ms; it happens once per host and process, so no futex.
 const RealChain* fetch(const std::string& host, uint16_t port) {
@@ -188,8 +192,8 @@ uint16_t peer_port_of_fd(int fd) {
     return 443;
 }
 
-void request_proxy_ca() {
-    pthread_mutex_lock(&g_lock);
+void request_proxy_ca(bool keep_channel) {
+    pthread_mutex_lock(&g_wire);
     bool sent = g_request_fd >= 0 && g_reply;
     uint32_t id = 0;
     if (sent) {
@@ -205,21 +209,24 @@ void request_proxy_ca() {
         }
         usleep(POLL_STEP_US);
     }
-    pthread_mutex_unlock(&g_lock);
+    // Only the proxy CA needed the channel: close it rather than keep a pipe to root open for the
+    // life of the app.
+    if (!keep_channel) close_channel();
+    pthread_mutex_unlock(&g_wire);
     if (done) PH_LOGI("[proxy_ca] the proxy's CA is in this app's system CA directories");
     else PH_LOGW("[proxy_ca] the proxy's CA could not be put in place (companion.log has the reason)");
 }
 
 bool channel_upload(uint16_t kind, const char* host, const uint8_t* blob, size_t blob_len) {
     const std::string name = host && *host && strlen(host) <= ipc::CHAIN_HOST_MAX ? host : "unknown";
-    pthread_mutex_lock(&g_lock);
+    pthread_mutex_lock(&g_wire);
     bool ok = g_request_fd >= 0 && blob_len <= ipc::CLIENT_CERT_MAX;
     if (ok) {
         const ipc::ChainRequest rq{g_next_id++, static_cast<uint16_t>(name.size()), 0, 0, kind, 0, static_cast<uint32_t>(blob_len)};
         ok = send_request(rq, name, blob);
         if (!ok) close_channel();
     }
-    pthread_mutex_unlock(&g_lock);
+    pthread_mutex_unlock(&g_wire);
     return ok;
 }
 
@@ -239,15 +246,24 @@ const RealChain* real_chain_for(const char* host, uint16_t port) {
     key += ':';
     key += std::to_string(port);
     pthread_mutex_lock(&g_lock);
-    const RealChain* real;
-    const auto it = g_cache->find(key);
-    if (it != g_cache->end()) {
-        real = it->second;
-    } else {
-        real = fetch(host, port);
-        (*g_cache)[key] = real;
-    }
+    auto it = g_cache->find(key);
+    const bool cached = it != g_cache->end();
+    const RealChain* real = cached ? it->second : nullptr;
     pthread_mutex_unlock(&g_lock);
+    if (cached) return real;
+    pthread_mutex_lock(&g_wire);
+    pthread_mutex_lock(&g_lock);  // another thread may have fetched it while this one queued
+    it = g_cache->find(key);
+    const bool now_cached = it != g_cache->end();
+    if (now_cached) real = it->second;
+    pthread_mutex_unlock(&g_lock);
+    if (!now_cached) {
+        real = fetch(host, port);
+        pthread_mutex_lock(&g_lock);
+        (*g_cache)[key] = real;
+        pthread_mutex_unlock(&g_lock);
+    }
+    pthread_mutex_unlock(&g_wire);
     return real;
 }
 

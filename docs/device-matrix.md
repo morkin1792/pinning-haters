@@ -11,14 +11,17 @@ table below.
    an interception proxy it can reach that accepts direct TLS (Burp: "Support invisible proxying").
 2. Build or fetch the fixtures:
    - `tests/test-app/build_manual.sh` (see its README; `OPENSSL_DIR` adds the two native checks).
-   - `tests/flutter-app/build.sh` (needs the Flutter SDK; a built APK keeps working until the test
-     host renews its certificate).
+   - `tests/flutter-app/build.sh` (needs the Flutter SDK; the matrix writes the test host's current
+     pin into the app, so a built APK does not go stale).
+   - The Unity fixture: built once with the Unity Editor (`tests/unity-app/README.md`); its checks
+     use pins that match no key, so the APK never goes stale.
 3. Optional, for the two mutual-TLS checks: `OPENSSL_DIR=... tests/test-app/mtls/serve.sh start`.
 4. Run:
 
    ```sh
    PH_DEVICE=<serial> tools/device_matrix.py --proxy <proxy-ip:port> \
-       --testapp tests/test-app/build-manual/app-debug.apk --flutterapp <flutter apk> --out docs/device-matrix.md
+       --testapp tests/test-app/build-manual/app-debug.apk --flutterapp <flutter apk> \
+       --unityapp <unity apk> --out docs/device-matrix.md
    ```
 
    When the phone has no internet of its own, add `--fetch-proxy <ip:port>` (a plain HTTP proxy):
@@ -51,6 +54,9 @@ PH_DEVICE=<serial> tools/app_survey.sh <proxy-ip:port> 40 <package> <package> ..
 | `webview` | a WebView page behind a chain the phone does not trust |
 | `client_cert`, `client_cert_keystore` | mutual TLS with a software key and with a keystore key |
 | `dart_post_handshake`, `dart_bad_cert_callback` | Flutter: pinning written in Dart, both recipes |
+| `unity_system_trust`, `unity_cert_handler` | Unity's `UnityWebRequest`: trust from the system CA folder, and a C# `CertificateHandler` pin |
+| `dotnet_system_trust`, `dotnet_callback`, `dotnet_sslstream`, `dotnet_servicepoint` | .NET's own networking in a Unity game, with each kind of validation callback |
+| `csharp_tls_bouncycastle` | TLS written in C# (some Unity HTTP plugins): a known gap, expected to fail |
 
 ## Pending checks
 

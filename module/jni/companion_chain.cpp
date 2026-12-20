@@ -15,6 +15,8 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <netdb.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stddef.h>
@@ -117,7 +119,33 @@ bool valid_host(const std::string& h) {
     return true;
 }
 
-int connect_to(const std::string& host, uint16_t port, bool numeric = false) {
+bool is_loopback(const sockaddr* sa) {
+    if (sa->sa_family == AF_INET)
+        return (ntohl(reinterpret_cast<const sockaddr_in*>(sa)->sin_addr.s_addr) >> 24) == 127;
+    if (sa->sa_family == AF_INET6) {
+        const in6_addr& a = reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr;
+        return IN6_IS_ADDR_LOOPBACK(&a) || (IN6_IS_ADDR_V4MAPPED(&a) && a.s6_addr[12] == 127);
+    }
+    return false;
+}
+
+long now_ms() {
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
+// Milliseconds left until `deadline` (a now_ms() value), never below 1.
+long remaining_ms(long deadline) {
+    const long left = deadline - now_ms();
+    return left > 1 ? left : 1;
+}
+
+long deadline_in(long ms) { return now_ms() + ms; }
+
+// `deadline` bounds the whole connection: every address tried, and every read and write after it
+// (receive/send timeouts are set to what is left). The app waits a fixed time for its answer.
+int connect_to(const std::string& host, uint16_t port, long deadline, bool numeric = false) {
     addrinfo hints{};
     if (numeric) hints.ai_flags = AI_NUMERICHOST;
     hints.ai_family = AF_UNSPEC;
@@ -131,6 +159,9 @@ int connect_to(const std::string& host, uint16_t port, bool numeric = false) {
     }
     int fd = -1;
     for (addrinfo* a = res; a && fd < 0; a = a->ai_next) {
+        // A host name comes from the app: the root companion must not become its way to this
+        // phone's own services.
+        if (!numeric && is_loopback(a->ai_addr)) continue;
         fd = socket(a->ai_family, a->ai_socktype | SOCK_CLOEXEC | SOCK_NONBLOCK, a->ai_protocol);
         if (fd < 0) continue;
         if (connect(fd, a->ai_addr, a->ai_addrlen) != 0 && errno != EINPROGRESS) {
@@ -141,7 +172,9 @@ int connect_to(const std::string& host, uint16_t port, bool numeric = false) {
         pollfd pfd{fd, POLLOUT, 0};
         int err = 0;
         socklen_t len = sizeof(err);
-        if (poll(&pfd, 1, NET_TIMEOUT_S * 1000) <= 0 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err) {
+        const long wait = remaining_ms(deadline);
+        if (poll(&pfd, 1, wait < NET_TIMEOUT_S * 1000 ? wait : NET_TIMEOUT_S * 1000) <= 0 ||
+            getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err) {
             close(fd);
             fd = -1;
         }
@@ -152,16 +185,17 @@ int connect_to(const std::string& host, uint16_t port, bool numeric = false) {
         return -1;
     }
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
-    timeval tv{NET_TIMEOUT_S, 0};
+    const long left = remaining_ms(deadline);
+    timeval tv{left / 1000, (left % 1000) * 1000};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     return fd;
 }
 
 // A TCP connection to host:port through an HTTP proxy: CONNECT, then the socket is the tunnel.
-int connect_through(const std::string& proxy, const std::string& host, uint16_t port) {
+int connect_through(const std::string& proxy, const std::string& host, uint16_t port, long deadline) {
     const size_t colon = proxy.rfind(':');
-    const int fd = connect_to(proxy.substr(0, colon), static_cast<uint16_t>(atoi(proxy.c_str() + colon + 1)), true);
+    const int fd = connect_to(proxy.substr(0, colon), static_cast<uint16_t>(atoi(proxy.c_str() + colon + 1)), deadline, true);
     if (fd < 0) return -1;
     const std::string target = host + ":" + std::to_string(port);
     const std::string request = "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n\r\n";
@@ -185,7 +219,9 @@ std::vector<uint8_t> fetch_chain(const std::string& host, uint16_t port, const s
     std::vector<uint8_t> out;
     pthread_once(&g_ssl_once, load_ssl);
     if (!g_ssl_ok) return out;
-    const int fd = proxy.empty() ? connect_to(host, port) : connect_through(proxy, host, port);
+    // The app waits 8 s for the answer (tls/peer_chain.cpp); 6 s leaves room for the reply.
+    const long deadline = deadline_in(6000);
+    const int fd = proxy.empty() ? connect_to(host, port, deadline) : connect_through(proxy, host, port, deadline);
     if (fd < 0) return out;
     void* ctx = g_ssl.SSL_CTX_new(g_ssl.TLS_method());
     void* ssl = ctx ? g_ssl.SSL_new(ctx) : nullptr;
@@ -266,7 +302,9 @@ bool ca_from_proxy(const std::string& redirect, Ca* out) {
     pthread_once(&g_ssl_once, load_ssl);
     if (!g_ssl_ok) return false;
     const size_t colon = redirect.rfind(':');
-    const int fd = connect_to(redirect.substr(0, colon), static_cast<uint16_t>(atoi(redirect.c_str() + colon + 1)), true);
+    // The app waits 6 s for the whole answer (tls/peer_chain.cpp), mount included.
+    const int fd = connect_to(redirect.substr(0, colon), static_cast<uint16_t>(atoi(redirect.c_str() + colon + 1)),
+                              deadline_in(3000), true);
     if (fd < 0) return false;
     void* ctx = g_ssl.SSL_CTX_new(g_ssl.TLS_method());
     void* ssl = ctx ? g_ssl.SSL_new(ctx) : nullptr;
@@ -290,13 +328,14 @@ bool ca_from_proxy(const std::string& redirect, Ca* out) {
 }
 
 // Fallback: the CAs the user installed on the phone (Settings > Security > Install a certificate).
-std::vector<Ca> user_cas() {
+std::vector<Ca> user_cas(uid_t uid) {
     std::vector<Ca> out;
-    DIR* d = opendir("/data/misc/user/0/cacerts-added");
+    const std::string dir = "/data/misc/user/" + std::to_string(uid / 100000) + "/cacerts-added/";
+    DIR* d = opendir(dir.c_str());
     if (!d) return out;
     while (dirent* e = readdir(d)) {
         if (e->d_name[0] == '.') continue;
-        const std::string path = std::string("/data/misc/user/0/cacerts-added/") + e->d_name;
+        const std::string path = dir + e->d_name;
         FILE* f = fopen(path.c_str(), "rbe");
         if (!f) continue;
         Ca ca;
@@ -315,39 +354,96 @@ std::string pem_of(const std::vector<uint8_t>& der) {
     return "-----BEGIN CERTIFICATE-----\n" + base64(der.data(), der.size()) + "-----END CERTIFICATE-----\n";
 }
 
+std::string mount_ns(pid_t pid) {
+    char path[32], link[64] = {};
+    snprintf(path, sizeof(path), "/proc/%d/ns/mnt", pid);
+    const ssize_t n = readlink(path, link, sizeof(link) - 1);
+    return n > 0 ? std::string(link, n) : std::string();
+}
+
+pid_t parent_of(pid_t pid) {
+    char path[32], buf[512] = {};
+    snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    const ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    const char* end = n > 0 ? strrchr(buf, ')') : nullptr;  // the name may hold spaces and parentheses
+    int ppid = -1;
+    return end && sscanf(end + 1, " %*c %d", &ppid) == 1 ? ppid : -1;
+}
+
+// The mount must land in a namespace of the app's own: never the companion's, init's or zygote's
+// (an isolated or MOUNT_EXTERNAL_NONE process can share zygote's), or every app would see the CA.
+bool own_mount_ns(pid_t pid, const std::string& ns) {
+    return !ns.empty() && ns != mount_ns(getpid()) && ns != mount_ns(1) && ns != mount_ns(parent_of(pid));
+}
+
+bool write_file(const std::string& path, const std::string& data) {
+    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return false;
+    const bool ok = write_all(fd, data.data(), data.size());
+    close(fd);
+    return ok;
+}
+
+bool still_the_app(pid_t pid, uid_t uid);
+
 // The app's own mount namespace gets, over each system CA directory, a tmpfs holding the original
 // files plus the given CAs. A tmpfs line is all /proc/self/mountinfo shows: no path of ours. The
-// originals are staged from the companion's view (the global one) before entering the app's.
-bool install_cas(pid_t pid, const std::string& package, const std::vector<Ca>& cas) {
-    const std::string stage = std::string(config::DIR) + "/ca/" + package;
-    std::string script = "set -e\nrm -rf '" + stage + "'\nmkdir -p '" + stage + "'\n";
+// originals are staged from the companion's view (the global one) before entering the app's; the CA
+// files are written here, each under the first free "<hash>.<n>" name, because hashed lookups
+// (conscrypt, OpenSSL) stop at the first missing index.
+bool install_cas(pid_t pid, uid_t uid, const std::string& ns, const std::string& package, const std::vector<Ca>& cas) {
     const char* dirs[] = {"/system/etc/security/cacerts", "/apex/com.android.conscrypt/cacerts"};
-    for (int i = 0; i < 2; i++)
-        script += std::string("[ -d ") + dirs[i] + " ] && cp -rp " + dirs[i] + "/. '" + stage + "/d" + std::to_string(i) + "' || true\n";
-    // The CA files go into every staged directory, named the way Android names them.
-    for (size_t i = 0; i < cas.size(); i++) {
-        char name[32];
-        snprintf(name, sizeof(name), "%08lx.%zu", cas[i].hash, 8 + i);  // .8 and up: never a system file's suffix
-        const std::string pem = pem_of(cas[i].der);
-        for (int d = 0; d < 2; d++)
-            script += "[ -d '" + stage + "/d" + std::to_string(d) + "' ] && printf '%s' '" + pem + "' > '" + stage + "/d" +
-                      std::to_string(d) + "/" + name + "' || true\n";
+    const std::string stage = std::string(config::DIR) + "/ca/" + package + "-" + std::to_string(pid);
+    mkdir(config::DIR, 0700);
+    mkdir((std::string(config::DIR) + "/ca").c_str(), 0700);
+    std::string script = "rm -rf '" + stage + "'\n";
+    bool any = false;
+    for (int i = 0; i < 2; i++) {
+        if (access(dirs[i], F_OK) != 0) continue;
+        const std::string extra = stage + "/x" + std::to_string(i);
+        if (mkdir(stage.c_str(), 0700) != 0 && errno != EEXIST) return false;
+        if (mkdir(extra.c_str(), 0700) != 0) return false;
+        for (const Ca& ca : cas) {
+            char name[32];
+            for (int n = 0; n < 100; n++) {
+                snprintf(name, sizeof(name), "%08lx.%d", ca.hash, n);
+                if (access((std::string(dirs[i]) + "/" + name).c_str(), F_OK) != 0 &&
+                    access((extra + "/" + name).c_str(), F_OK) != 0)
+                    break;
+            }
+            if (!write_file(extra + "/" + name, pem_of(ca.der))) return false;
+        }
+        // A copy that fails leaves no staged folder, so nothing is mounted from a partial one.
+        const std::string staged = stage + "/d" + std::to_string(i);
+        script += std::string("cp -rp ") + dirs[i] + "/. '" + staged + "' && cp '" + extra + "'/* '" + staged + "'/ || rm -rf '" +
+                  staged + "'\n";
+        any = true;
+    }
+    if (!any || !still_the_app(pid, uid) || mount_ns(pid) != ns) {
+        script += "rm -rf '" + stage + "'\n";
+        if (FILE* p = popen(script.c_str(), "r")) pclose(p);
+        return false;
     }
     script += "nsenter -t " + std::to_string(pid) + " -m -- sh -c '\n";
     for (int i = 0; i < 2; i++) {
         const std::string src = stage + "/d" + std::to_string(i);
         // The label is copied from the original directory: a context= mount option is refused to the
-        // root manager's domain, a relabel of the files afterwards is not.
+        // root manager's domain, a relabel of the files afterwards is not. Any failure after the
+        // mount takes the mount away again: an empty or unlabelled CA folder breaks every TLS check.
         script += std::string("if [ -d ") + dirs[i] + " ] && [ -d \"" + src + "\" ]; then\n"
                   "  ctx=$(ls -Zd " + dirs[i] + " | cut -d\" \" -f1)\n"
                   "  mount -t tmpfs -o mode=755 tmpfs " + dirs[i] + " || exit 1\n"
-                  "  cp \"" + src + "\"/* " + dirs[i] + "/ || exit 1\n"
-                  "  chmod 644 " + dirs[i] + "/*\n"
-                  "  chcon -R $ctx " + dirs[i] + " || exit 1\n"
-                  "  mount -o remount,ro " + dirs[i] + "\n"
+                  "  if cp \"" + src + "\"/* " + dirs[i] + "/ && chmod 644 " + dirs[i] + "/* && chcon -R $ctx " + dirs[i] + "; then\n"
+                  "    mount -o remount,ro " + dirs[i] + "\n"
+                  "  else\n"
+                  "    umount " + dirs[i] + "; exit 1\n"
+                  "  fi\n"
                   "fi\n";
     }
-    script += "echo mounted'\nrm -rf '" + stage + "'\n";
+    script += "echo mounted'\nrc=$?\nrm -rf '" + stage + "'\nexit $rc\n";
     FILE* p = popen(script.c_str(), "r");
     if (!p) return false;
     char out[64] = {};
@@ -356,18 +452,23 @@ bool install_cas(pid_t pid, const std::string& package, const std::vector<Ca>& c
     return std::string(out, n).find("mounted") != std::string::npos;
 }
 
-bool proxy_ca(pid_t pid, const std::string& package, const std::string& redirect) {
+bool proxy_ca(pid_t pid, uid_t uid, const std::string& package, const std::string& redirect) {
+    const std::string ns = mount_ns(pid);
+    if (!own_mount_ns(pid, ns)) {
+        note("trust_proxy_ca: %s (pid %d) shares a mount namespace with zygote or the system; not mounting", package.c_str(), pid);
+        return false;
+    }
     std::vector<Ca> cas;
     Ca from_proxy;
     const bool fetched = ca_from_proxy(redirect, &from_proxy);
     if (fetched) cas.push_back(std::move(from_proxy));
-    else cas = user_cas();
+    else cas = user_cas(uid);
     if (cas.empty()) {
         note("trust_proxy_ca: %s: no CA (the proxy %s sent no root, and the phone has no user CA)", package.c_str(),
              redirect.empty() ? "(none set)" : redirect.c_str());
         return false;
     }
-    const bool ok = install_cas(pid, package, cas);
+    const bool ok = install_cas(pid, uid, ns, package, cas);
     note("trust_proxy_ca: %s: %s (%zu CA from %s)", package.c_str(), ok ? "in place" : "mount failed", cas.size(),
          fetched ? "the proxy" : "the user store");
     return ok;
@@ -403,6 +504,7 @@ std::vector<uint8_t> chain_for(const std::string& host, uint16_t port, const std
     pthread_mutex_unlock(&g_cache_lock);
     std::vector<uint8_t> chain = fetch_chain(host, port, proxy);
     pthread_mutex_lock(&g_cache_lock);
+    if (g_cache.size() >= 512) g_cache.clear();  // ponytail: crude bound; an app naming endless hosts refills it
     g_cache[key] = {now, chain};
     if (!chain.empty()) {
         g_failures = 0;
@@ -423,6 +525,8 @@ struct Channel {
     std::string package;
     std::string proxy;
     std::string redirect;
+    uint8_t flags;    // FlagBits the companion granted this process
+    uint32_t flags2;  // Flag2Bits
 };
 
 std::string base64(const uint8_t* p, size_t n) {
@@ -459,6 +563,12 @@ void save_client_cert(const std::string& package, const std::string& host, const
     mkdir(config::DIR, 0700);
     mkdir(dir.c_str(), 0700);
     mkdir((dir + "/" + package).c_str(), 0700);
+    if (DIR* d = opendir((dir + "/" + package).c_str())) {  // a bound on what an app can make root write
+        int files = 0;
+        while (readdir(d)) files++;
+        closedir(d);
+        if (files > 64 + 2) return;
+    }
     char name[400];
     snprintf(name, sizeof(name), "%s/%s/%s-%08x.pem", dir.c_str(), package.c_str(), valid_host(host) ? host.c_str() : "unknown", hash);
     const int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
@@ -501,13 +611,18 @@ void* serve_thread(void* arg) {
     const Channel ch = *static_cast<Channel*>(arg);
     delete static_cast<Channel*>(arg);
     ipc::ChainRequest rq;
+    bool proxy_ca_done = false;
     // Ends when the app process exits (EOF on the request pipe) or breaks the protocol.
     while (read_all(ch.request, &rq, sizeof(rq))) {
         if (rq.host_len == 0 || rq.host_len > ipc::CHAIN_HOST_MAX || rq.blob_len > ipc::CLIENT_CERT_MAX) break;
         std::string host(rq.host_len, '\0');
         if (!read_all(ch.request, host.data(), rq.host_len)) break;
+        // The app process is not trusted: it gets only the kinds this package was granted, and the
+        // proxy CA once.
         if (rq.kind == ipc::MSG_PROXY_CA) {
-            const uint32_t length = proxy_ca(ch.pid, ch.package, ch.redirect) ? 1 : 0;
+            if (!(ch.flags2 & FLAG2_PROXY_CA) || proxy_ca_done) break;
+            proxy_ca_done = true;
+            const uint32_t length = proxy_ca(ch.pid, ch.uid, ch.package, ch.redirect) ? 1 : 0;
             if (!still_the_app(ch.pid, ch.uid) ||
                 !write_remote(ch.pid, rq.reply_addr + offsetof(ipc::ChainReply, length), &length, sizeof(length)) ||
                 !write_remote(ch.pid, rq.reply_addr + offsetof(ipc::ChainReply, id), &rq.id, sizeof(rq.id)))
@@ -517,10 +632,11 @@ void* serve_thread(void* arg) {
         if (rq.kind == ipc::MSG_CLIENT_CERT) {
             std::vector<uint8_t> blob(rq.blob_len);
             if (rq.blob_len && !read_all(ch.request, blob.data(), rq.blob_len)) break;
+            if (!(ch.flags & FLAG_CLIENT_CERT)) break;
             save_client_cert(ch.package, host, blob);
             continue;
         }
-        if (rq.kind != ipc::MSG_CHAIN || rq.blob_len || !rq.reply_addr) break;
+        if (rq.kind != ipc::MSG_CHAIN || !(ch.flags & FLAG_REAL_CHAIN) || rq.blob_len || !rq.reply_addr) break;
         std::vector<uint8_t> chain = valid_host(host) && rq.port ? chain_for(host, rq.port, ch.proxy) : std::vector<uint8_t>{};
         if (!still_the_app(ch.pid, ch.uid)) break;
         // length and body, then the id the app is polling for.
@@ -575,12 +691,13 @@ bool reads_system_ca_files(const char* package) {
     return found;
 }
 
-void serve(int request_fd, int pid, unsigned uid, const char* package, const char* proxy, const char* redirect) {
+void serve(int request_fd, int pid, unsigned uid, const char* package, const char* proxy, const char* redirect,
+           uint8_t flags, uint32_t flags2) {
     pthread_t t;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    auto* ch = new Channel{request_fd, static_cast<pid_t>(pid), static_cast<uid_t>(uid), package, proxy, redirect};
+    auto* ch = new Channel{request_fd, static_cast<pid_t>(pid), static_cast<uid_t>(uid), package, proxy, redirect, flags, flags2};
     if (pthread_create(&t, &attr, serve_thread, ch) != 0) {
         delete ch;
         close(request_fd);

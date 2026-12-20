@@ -127,6 +127,11 @@ uint8_t surface_bit(SurfaceId s) {
 const char* native_target_blocked(const NativeTarget& t) {
     if (t.min_tier > g_decision.tier) return "tier";
     if (const uint8_t bit = surface_bit(t.surface); bit && !(g_decision.surfaces & bit)) return "surface_disabled";
+    // real_chain rows outside conscrypt rewrite slots in the app's own TLS libraries: they answer to
+    // the bundled_tls switch too, so turning that off leaves those libraries untouched.
+    if (t.surface == SurfaceId::PEER_CHAIN && !(t.consumer_library && strstr(t.consumer_library, "libjavacrypto")) &&
+        !(g_decision.surfaces & SURFACE_BUNDLED_TLS))
+        return "surface_disabled";
     if (t.surface == SurfaceId::AOT && !(g_decision.flags & FLAG_STAT_FALLBACK)) return "aot.stat_hook_fallback=false";
     if (t.surface == SurfaceId::PEER_CHAIN && !(g_decision.flags & FLAG_REAL_CHAIN)) return "real_chain=false";
     // The slot is only taken when it has a use: an export was asked for, or the user is reading logs

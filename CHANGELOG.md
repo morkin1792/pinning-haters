@@ -9,7 +9,7 @@ All notable changes to pinning-haters are recorded here. The format follows
 
 - `pin_reporting` surface: TrustKit-Android's pin-failure reporter (`BackgroundReporter.pinValidationFailed`)
   returns at once. The platform wrap overrides TrustKit's rejection but keeps its `TrustManager`
-  running, so TrustKit used to POST the proxy's chain to its report URIs (Data Theorem's endpoint by
+  running, so TrustKit used to POST the proxy's chain to its report URIs (TrustKit's default report endpoint by
   default) and broadcast it in-process on every intercepted connection. Verified on Android 11.
 - `packages.<pkg>.export_client_cert` and surface `client_cert` (mutual TLS): the client certificate
   and key an app presents are saved for the proxy, when the key is ordinary app data; a keystore key
@@ -39,8 +39,8 @@ All notable changes to pinning-haters are recorded here. The format follows
   is nothing to install. On by default when the app ships `libunity.so` or `libgojni.so`. Verified on
   Android 11 with the proxy CA removed from the system folder: a Unity game's `Curl error 60`
   disappears. WebUI setting per app.
-- `hide.self_remap` also re-maps the Zygisk host's own library (every private mapping of a file under
-  `/data/adb/`) into anonymous memory. On Zygisk Next, `libzygisk.so` stayed mapped by path in every
+- `hide.self_remap` also re-maps the Zygisk host's own library (the library under `/data/adb/` that
+  calls into the module; other modules' libraries are left alone) into anonymous memory. On Zygisk Next, `libzygisk.so` stayed mapped by path in every
   targeted process, and that alone was enough for an anti-cheat to end the app about 25 s after
   launch, with every hook off. Verified on Android 11 (APatch + Zygisk Next 1.4.5): that app, and a
   banking app with commercial RASP that used to close itself, now stay open through the proxy.

@@ -12,18 +12,20 @@
 // /data/adb/modules/pinning_haters/zygisk/arm64-v8a.so. Same addresses, same bytes, same
 // protections: every GOT slot that points into us keeps working. Nothing outside our own mapping
 // is touched, and no libc hook is involved; the technique is Magisk Zygisk's own remap_all().
-// remap_files_under does the same for the host's library. What neither hides: anonymous executable
+// remap_library_at does the same for the host's library. What neither hides: anonymous executable
 // memory as such, and, when bionic's linker loaded us, the soinfo entry dl_iterate_phdr reports.
 namespace ph::hide {
 
 // Returns the number of mappings replaced, 0 on failure (logged; the module keeps working).
 int remap_self();
 
-// The same for every private mapping of a file under `prefix` (the module passes "/data/adb/"). In a
-// process where a module stays loaded that is the Zygisk host's own library (Zygisk Next's
-// libzygisk.so), named by path in /proc/self/maps; untargeted processes never have it, because the
-// host unloads itself when no module stays. Run after remap_self, which has already taken ours.
-// Shared mappings are left alone. Returns the number of mappings replaced.
-int remap_files_under(const char* prefix);
+// The same for every private mapping of the library that contains `addr`: the module passes an
+// address inside the Zygisk host (where the host called into us from), so this is the host's own
+// library (Zygisk Next's libzygisk.so), named by path in /proc/self/maps in a process where a
+// module stays loaded; untargeted processes never have it. Only that one library: other modules'
+// libraries are theirs to hide, and their writable data could change under a copy. Shared
+// mappings are left alone. Returns the number of mappings replaced.
+// The library's path must start with `required_prefix` (the module passes "/data/adb/").
+int remap_library_at(const void* addr, const char* required_prefix);
 
 }  // namespace ph::hide

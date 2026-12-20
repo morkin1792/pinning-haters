@@ -87,6 +87,9 @@ final class ClientCertCheck {
                 out.write(("GET / HTTP/1.0\r\nHost: " + HOST + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
                 out.flush();
                 String status = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII)).readLine();
+                // A server that rejects the certificate may just close: only an HTTP answer counts.
+                if (status == null || !status.startsWith("HTTP/"))
+                    return check + " FAIL: the server closed without answering (" + status + ")";
                 return check + " PASS: a server that demands a client certificate answered (" + status + ")";
             }
         } catch (ConnectException e) {

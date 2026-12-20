@@ -246,7 +246,9 @@ async function appOpensWeb(pkg) {
 function realChainOn(rule) { return typeof rule.real_chain === 'boolean' ? rule.real_chain : cfg.real_chain !== false; }
 
 function validRedirect(v) {
-  const m = v.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/);
+  // No leading zeros: the module parses with inet_pton, which rejects "010".
+  const octet = '(0|[1-9]\\d{0,2})';
+  const m = v.match(new RegExp(`^${octet}\\.${octet}\\.${octet}\\.${octet}:([1-9]\\d{0,4})$`));
   return !!m && m.slice(1, 5).every((o) => +o <= 255) && +m[5] >= 1 && +m[5] <= 65535;
 }
 

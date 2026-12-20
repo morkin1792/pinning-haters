@@ -55,7 +55,7 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
 
 - **Pinning written in Dart** (Dio's `validateCertificate`, a comparison of
   `HttpClientResponse.certificate` or `SecureSocket.peerCertificate`) is AOT-compiled into
-  `libapp.so` and no hook reaches the code. It passes with `real_chain: true` for the package,
+  `libapp.so` and no hook reaches the code. It passes with `real_chain` (on by default),
   which makes the certificate Dart reads the real server's (see
   [reference.md](reference.md#showing-the-app-the-real-chain-real_chain)). Without it the
   `dart_pinning` marker still reports the library.

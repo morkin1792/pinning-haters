@@ -59,8 +59,8 @@ int main() {
     CHECK(g_bss == 7);
     g_data = 1;
     CHECK(still_runs(0) == 1);  // data pages are writable again after the copy
-    // remap_files_under: a private file mapping under a directory loses its name, keeps its bytes;
-    // a shared one under the same directory is left alone.
+    // remap_library_at: the private mappings of the file at an address lose their name and keep their
+    // bytes; a shared mapping of the same file, and a file outside the required prefix, are left alone.
     char dir[] = "/tmp/ph-remap-XXXXXX";
     CHECK(mkdtemp(dir) != nullptr);
     char file[64];
@@ -78,12 +78,14 @@ int main() {
     CHECK(count_named(file) == 2);
     char prefix[64];
     snprintf(prefix, sizeof(prefix), "%s/", dir);
-    CHECK(ph::hide::remap_files_under(prefix) == 1);
+    CHECK(ph::hide::remap_library_at(priv + 100, "/nonexistent-prefix/") == 0);
+    CHECK(count_named(file) == 2);
+    CHECK(ph::hide::remap_library_at(priv + 100, prefix) == 1);
     CHECK(count_named(file) == 1);  // only the shared view keeps the name
     bool same = true;
     for (int i = 0; i < 8192; i++) same = same && priv[i] == (i & 0xff);
     CHECK(same);
-    CHECK(ph::hide::remap_files_under("/nonexistent-prefix/") == 0);
+    CHECK(ph::hide::remap_library_at(nullptr, prefix) == 0);
     munmap(priv, 8192);
     munmap(shared, 4096);
     unlink(file);
