@@ -1,15 +1,22 @@
 # Unity fixture
 
-Two `UnityWebRequest` checks for `tools/device_matrix.py`, verdicts in logcat (tag `Unity`):
+Every request stack a Unity game can use, one check each, verdicts in logcat (tag `Unity`) as
+`PH_UNITY <check> PASS|FAIL: <detail>`, then `PH_UNITY done`. Every pin matches no real key, so a
+pinned check fails wherever it runs unless something turns the pin off; nothing goes stale when a
+server renews its certificate.
 
-| check | what it is | passes with the module because of |
+| check | stack | passes with the module because of |
 |---|---|---|
-| `unity_system_trust` | plain request, no handler: UnityTLS trusts the system CA folder | `trust_proxy_ca` |
-| `unity_cert_handler` | a `CertificateHandler` that pins a public key matching nothing, written the way Unity's documentation shows | `unity_il2cpp` (surface `foreign_runtime`) |
-| `dotnet_system_trust` | .NET `HttpClient`, no callback: Mono's class library, TLS through UnityTLS | `unity_il2cpp` (.NET part) or `trust_proxy_ca` |
-| `dotnet_callback` | .NET `HttpClient` whose `ServerCertificateCustomValidationCallback` pins a key matching nothing | `unity_il2cpp` (.NET part) |
+| `unity_system_trust` | `UnityWebRequest`, no handler (libunity's curl over UnityTLS, roots from the system CA folder) | `trust_proxy_ca` (or the CA already in the system store) |
+| `unity_cert_handler` | `UnityWebRequest` with a `CertificateHandler` pinning a key, as Unity's documentation shows | `unity_il2cpp` |
+| `dotnet_system_trust` | .NET `HttpClient`, no callback (Mono's class library over UnityTLS) | `unity_il2cpp` (.NET part) |
+| `dotnet_callback` | `HttpClient` with `ServerCertificateCustomValidationCallback` | `unity_il2cpp` (.NET part) |
+| `dotnet_sslstream` | raw `SslStream` with a `RemoteCertificateValidationCallback` | `unity_il2cpp` (.NET part) |
+| `dotnet_servicepoint` | `HttpWebRequest` with `ServicePointManager.ServerCertificateValidationCallback` | `unity_il2cpp` (.NET part) |
+| `csharp_tls_bouncycastle` | TLS written in C# (BouncyCastle), as some HTTP plugins ship it | nothing yet: a known gap, expected to fail everywhere |
 
-Untargeted, `unity_cert_handler` and `dotnet_callback` fail on any network, which is the point.
+The host is example.org unless the launch intent says otherwise:
+`adb shell am start -n dev.pinninghaters.unityapp/com.unity3d.player.UnityPlayerGameActivity --es host <name>`.
 
 ## Build
 
@@ -17,7 +24,10 @@ Only the two scripts live here; the Unity project around them is not checked in 
 version-bound). Built with Unity 6000.7.0f1 and Android Build Support:
 
 1. Create a project from the Universal 3D template and switch the build profile to Android.
-2. Copy `Assets/PinningTest` into its `Assets/`.
+2. Copy `Assets/PinningTest` into its `Assets/`, and put BouncyCastle's `netstandard2.0` library in
+   `Assets/Plugins/` (NuGet `BouncyCastle.Cryptography` 2.4.0, MIT; not checked in:
+   `curl -L https://www.nuget.org/api/v2/package/BouncyCastle.Cryptography/2.4.0`, then take
+   `lib/netstandard2.0/BouncyCastle.Cryptography.dll` out of the zip).
 3. Build with **pinning-haters > Build Android APK**, or create `ph-build.request` in the project
    folder while the Editor is open; `ph-build.result` reports the outcome. The script sets IL2CPP,
    ARM64 and the package name `dev.pinninghaters.unityapp`, and writes `Builds/unityapp.apk`.

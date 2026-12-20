@@ -67,6 +67,10 @@ EXPECT = {
     "unity_cert_handler":    (F, P, P, P),
     "dotnet_system_trust":   (P, P, P, P),
     "dotnet_callback":       (F, P, P, P),
+    "dotnet_sslstream":      (F, P, P, P),
+    "dotnet_servicepoint":   (F, P, P, P),
+    # Known gap (docs/backlog.md): TLS written in C# never reaches anything the module patches.
+    "csharp_tls_bouncycastle": (F, F, F, F),
 }
 SCENARIOS = ["untargeted", "targeted", "proxy", "proxy+real_chain"]
 NEEDS_DIRECT = {"untargeted", "targeted", "proxy+real_chain"}
@@ -152,13 +156,15 @@ def run_flutter(phone, wait=45):
     return verdicts
 
 
-def run_unity(phone, wait=60):
+def run_unity(phone, wait=240):
     phone.sh("logcat -c; cd /; am force-stop %s; monkey -p %s -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1" % (UNITY, UNITY))
     verdicts = {}
     deadline = time.time() + wait
-    while time.time() < deadline and len(verdicts) < 4:
+    log = ""
+    while time.time() < deadline and "PH_UNITY done" not in log:
         time.sleep(4)
-        verdicts = dict(re.findall(r"PH_UNITY ([a-z_]+) (PASS|FAIL)", phone.sh("logcat -d -s Unity:I")))
+        log = phone.sh("logcat -d -s Unity:I")
+        verdicts = dict(re.findall(r"PH_UNITY ([a-z_]+) (PASS|FAIL)", log))
     phone.sh("am force-stop " + UNITY)
     return verdicts
 
@@ -268,7 +274,7 @@ def main():
     if not have_flutter:
         out.append("The Flutter fixture is not installed (--flutterapp); its two checks are missing below.")
     if not have_unity:
-        out.append("The Unity fixture is not installed (--unityapp); its four checks are missing below.")
+        out.append("The Unity fixture is not installed (--unityapp); its checks are missing below.")
     out += ["", "| check | " + " | ".join(SCENARIOS) + " |", "|---|" + "---|" * len(SCENARIOS)]
     mismatches = 0
     for check, expected in EXPECT.items():
