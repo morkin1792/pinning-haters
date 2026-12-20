@@ -1557,3 +1557,25 @@ How it is found, and why:
   metadata lookups allocate with malloc, so no attach is needed; an attached thread would also be
   visible to the runtime.
 - Surface `foreign_runtime` is now on by default: what it gates is a data write, like the RELRO swaps.
+
+### Unity's .NET TLS: one entry of the UnityTls table (2026-12-19)
+
+In a Unity game Mono's class library does TLS through UnityTLS (Unity's Mono fork,
+`Mono.UnityTls/UnityTlsContext.cs`). Each connection registers a managed verify callback through
+`unitytls_tlsctx_set_x509verify_callback`, an entry of the table libunity hands the runtime; inside
+that callback run the system trust check and every user callback (`ServicePointManager`,
+`ServerCertificateCustomValidationCallback`, `RemoteCertificateValidationCallback`). Wrapping that one
+entry so the registered callback answers `UNITYTLS_X509VERIFY_SUCCESS` turns them all off.
+
+Why there, and not in managed code: IL2CPP calls non-virtual methods directly by symbol, and
+`ChainValidationHelper`, `MobileTlsContext.ValidateCertificate` and the delegate wrappers are all
+non-virtual or per-object. A MethodInfo pointer swap (what works for `ValidateCertificateNative`,
+which libunity invokes through its MethodInfo) would not be seen by managed callers. The table
+entry is the one place every connection passes.
+
+How the table is found: `il2cpp_unity_install_unitytls_interface` stores its argument in a static
+(`adrp; str x0; ret`, behind a `b` thunk); the store is decoded. `il2cpp_resolve_icall` does not
+know `GetUnityTlsInterface` because current builds link that icall directly (no name string in the
+library). Before the swap, every entry up to ours must point into libunity's code; otherwise the
+layout is unknown and nothing is written. Layout source: Mono's `unitytls_interface_struct` and the
+generated marshaling struct of a 6000.7 build (header 16 bytes, entry 21).

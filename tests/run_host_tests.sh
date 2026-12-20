@@ -11,6 +11,7 @@ cmake --build "$here/build" -j"$(nproc)"
 "$here/build/test_config" "$here/../examples/config.example.json"
 # Real static-BoringSSL libraries (libflutter.so builds, WebRTC…), when present (gitignored; see docs/testing.md).
 "$here/build/test_self_remap"
+"$here/build/test_unity_il2cpp"
 # The call-site finder must see the Function0 overload delegate to check$okhttp.
 [ "$(python3 "$here/../tools/dex_callers.py" "$here/dex_patcher/build/classes.dex" 'CertificatePinner;->check\$okhttp' 2>/dev/null | wc -l)" = 1 ] || { echo "dex_callers.py: expected 1 call site" >&2; exit 1; }
 shopt -s nullglob; "$here/build/test_boringssl_table" "$here"/../tools/reference-libs/boringssl/*.so --absent "$here"/../tools/reference-libs/boringssl-negative/*.so; shopt -u nullglob

@@ -65,6 +65,8 @@ EXPECT = {
     "dart_bad_cert_callback": (None, None, P, P),
     "unity_system_trust":    (P, P, P, P),
     "unity_cert_handler":    (F, P, P, P),
+    "dotnet_system_trust":   (P, P, P, P),
+    "dotnet_callback":       (F, P, P, P),
 }
 SCENARIOS = ["untargeted", "targeted", "proxy", "proxy+real_chain"]
 NEEDS_DIRECT = {"untargeted", "targeted", "proxy+real_chain"}
@@ -154,7 +156,7 @@ def run_unity(phone, wait=60):
     phone.sh("logcat -c; cd /; am force-stop %s; monkey -p %s -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1" % (UNITY, UNITY))
     verdicts = {}
     deadline = time.time() + wait
-    while time.time() < deadline and len(verdicts) < 2:
+    while time.time() < deadline and len(verdicts) < 4:
         time.sleep(4)
         verdicts = dict(re.findall(r"PH_UNITY ([a-z_]+) (PASS|FAIL)", phone.sh("logcat -d -s Unity:I")))
     phone.sh("am force-stop " + UNITY)
@@ -266,7 +268,7 @@ def main():
     if not have_flutter:
         out.append("The Flutter fixture is not installed (--flutterapp); its two checks are missing below.")
     if not have_unity:
-        out.append("The Unity fixture is not installed (--unityapp); its two checks are missing below.")
+        out.append("The Unity fixture is not installed (--unityapp); its four checks are missing below.")
     out += ["", "| check | " + " | ".join(SCENARIOS) + " |", "|---|" + "---|" * len(SCENARIOS)]
     mismatches = 0
     for check, expected in EXPECT.items():

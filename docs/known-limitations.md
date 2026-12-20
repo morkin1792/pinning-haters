@@ -59,9 +59,9 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   which makes the certificate Dart reads the real server's (see
   [reference.md](reference.md#showing-the-app-the-real-chain-real_chain)). Without it the
   `dart_pinning` marker still reports the library.
-- **Unity IL2CPP pinning outside `CertificateHandler`** (a game that walks the chain itself in C#,
-  or a Mono-backend Unity build) is not reached. `CertificateHandler` pinning is
-  (`unity_il2cpp`).
+- **Unity pinning in a TLS library written in C#** (BouncyCastle, as some HTTP plugins ship) and
+  Mono-backend Unity builds are not reached. `CertificateHandler` pinning and .NET's own TLS
+  (`HttpClient`, `ServicePointManager` callbacks) are (`unity_il2cpp`).
 - **Xamarin / .NET MAUI `ServerCertificateValidationCallback`** lives in Mono assemblies, not in DEX.
   `compat`, Phase 2. Reported as `xamarin_mono`.
 - **Go and Rust TLS stacks** (`crypto/tls` in a gomobile library, rustls in a Rust library) verify

@@ -25,4 +25,8 @@ namespace ph::unity_il2cpp {
 
 PatternResult install(const got::Library& lib);
 
+// Exposed for the host test: the address of the static that il2cpp_unity_install_unitytls_interface
+// (at `install`, possibly a `b` thunk) stores its argument in, or nullptr for any other code shape.
+void* interface_static(const void* install);
+
 }  // namespace ph::unity_il2cpp

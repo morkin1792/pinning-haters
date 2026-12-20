@@ -6,8 +6,10 @@ Two `UnityWebRequest` checks for `tools/device_matrix.py`, verdicts in logcat (t
 |---|---|---|
 | `unity_system_trust` | plain request, no handler: UnityTLS trusts the system CA folder | `trust_proxy_ca` |
 | `unity_cert_handler` | a `CertificateHandler` that pins a public key matching nothing, written the way Unity's documentation shows | `unity_il2cpp` (surface `foreign_runtime`) |
+| `dotnet_system_trust` | .NET `HttpClient`, no callback: Mono's class library, TLS through UnityTLS | `unity_il2cpp` (.NET part) or `trust_proxy_ca` |
+| `dotnet_callback` | .NET `HttpClient` whose `ServerCertificateCustomValidationCallback` pins a key matching nothing | `unity_il2cpp` (.NET part) |
 
-Untargeted, `unity_cert_handler` fails on any network, which is the point.
+Untargeted, `unity_cert_handler` and `dotnet_callback` fail on any network, which is the point.
 
 ## Build
 

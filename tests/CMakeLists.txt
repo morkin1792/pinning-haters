@@ -23,7 +23,11 @@ target_link_libraries(test_boringssl_table PRIVATE pthread)
 add_executable(test_self_remap host/test_self_remap.cpp ${JNI}/hide/self_remap.cpp)
 target_include_directories(test_self_remap PRIVATE ${JNI})
 
-foreach(t test_dex_patcher test_got test_config test_boringssl_table test_self_remap)
+add_executable(test_unity_il2cpp host/test_unity_il2cpp.cpp ${JNI}/tls/unity_il2cpp.cpp ${JNI}/got/got_hook.cpp)
+target_include_directories(test_unity_il2cpp PRIVATE ${JNI})
+target_link_libraries(test_unity_il2cpp PRIVATE pthread)
+
+foreach(t test_dex_patcher test_got test_config test_boringssl_table test_self_remap test_unity_il2cpp)
     target_compile_options(${t} PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer -g)
     target_link_options(${t} PRIVATE -fsanitize=address,undefined)
 endforeach()

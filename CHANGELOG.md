@@ -18,6 +18,13 @@ All notable changes to pinning-haters are recorded here. The format follows
   (`tests/test-app/mtls/serve.sh`). Verified on Android 11.
 - WebUI: a hint, with a one-tap fix, when a targeted app can open web logins in a browser that is
   not targeted; a switch for the client-certificate export.
+- Unity IL2CPP games, .NET's own TLS: `HttpClient`, `HttpWebRequest` and `SslStream` connections
+  (system trust, `ServicePointManager` and `ServerCertificateCustomValidationCallback` pins) accept
+  the proxy. One entry of the UnityTls function table libunity hands the runtime,
+  `unitytls_tlsctx_set_x509verify_callback`, is wrapped so every connection registers a verify
+  callback that answers success. The table is found by decoding the store in
+  `il2cpp_unity_install_unitytls_interface` and checked entry by entry before the swap. Host-tested;
+  the device run is pending. Fixture: `dotnet_system_trust`, `dotnet_callback`.
 - Unity IL2CPP games: C# pinning through a `CertificateHandler` is turned off (`unity_il2cpp`, surface
   `foreign_runtime`, now on by default and in the WebUI as "Game engines"). Every handler's verdict
   goes through one method of the base class, `ValidateCertificateNative`; its code pointer in the
