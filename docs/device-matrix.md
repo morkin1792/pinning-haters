@@ -9,7 +9,10 @@ table below.
 
 1. Install the module zip, reboot, and enable adb. The phone needs working internet of its own, and
    an interception proxy it can reach that accepts direct TLS (Burp: "Support invisible proxying").
-2. Build or fetch the fixtures:
+2. Download the fixtures from the newest `fixtures-*` release (`testapp.apk`, `flutterapp.apk`,
+   `unityapp.apk`, checked against its `SHA256SUMS`), or build them. A downloaded APK carries the
+   release's signature: uninstall a fixture you built yourself before the matrix installs it.
+   Building:
    - `tests/test-app/build_manual.sh` (see its README; `OPENSSL_DIR` adds the two native checks).
    - `tests/flutter-app/build.sh` (needs the Flutter SDK; the matrix writes the test host's current
      pin into the app, so a built APK does not go stale).
@@ -41,6 +44,20 @@ after launch). Whether the app's API is then readable is a look at the proxy's h
 ```sh
 PH_DEVICE=<serial> tools/app_survey.sh <proxy-ip:port> 40 <package> <package> ...
 ```
+
+## Publishing the fixtures
+
+When a fixture changes, build all three from one commit and publish them as a release on that
+commit, so nobody else needs the Flutter SDK or the Unity Editor:
+
+```sh
+sha256sum testapp.apk flutterapp.apk unityapp.apk > SHA256SUMS
+git tag fixtures-YYYY-MM-DD <commit> && git push origin fixtures-YYYY-MM-DD
+gh release create fixtures-YYYY-MM-DD testapp.apk flutterapp.apk unityapp.apk SHA256SUMS \
+    --title "Test fixtures YYYY-MM-DD" --notes "APKs for tools/device_matrix.py, built from this tag."
+```
+
+The APK files are never committed.
 
 ## What the checks stand for
 
