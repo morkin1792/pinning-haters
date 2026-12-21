@@ -243,6 +243,11 @@ def main():
     for apk in (args.testapp, args.flutterapp, args.unityapp):
         if apk:
             out = subprocess.run(["adb", "-s", serial, "install", "-r", apk], capture_output=True, text=True, timeout=300)
+            # A fixture from a release is signed by whoever built it: replace one signed differently.
+            other = re.search(r"Existing package (\S+) signatures do not match", out.stdout + out.stderr)
+            if other and other.group(1).startswith("dev.pinninghaters."):
+                phone.adb("uninstall", other.group(1))
+                out = subprocess.run(["adb", "-s", serial, "install", apk], capture_output=True, text=True, timeout=300)
             if "Success" not in out.stdout:
                 phone.sh("settings put global stay_on_while_plugged_in " + (stay_on if stay_on.isdigit() else "0"))
                 sys.exit("installing %s failed: %s" % (apk, (out.stdout + out.stderr).strip()[-300:]))

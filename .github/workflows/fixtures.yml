@@ -1,0 +1,80 @@
+name: fixtures
+
+# Push a tag named fixtures-YYYY-MM-DD and this builds the test app and the Flutter app from that
+# commit and publishes them, with the Unity app, as the tag's release (docs/device-matrix.md).
+#
+# The Unity app needs the Unity Editor, so it is not built here: an unityapp.apk already attached
+# to this tag's release wins; otherwise the one from the newest earlier fixtures release is carried
+# over. When the Unity fixture changed: push the tag, upload the new unityapp.apk to the release this
+# job created, then re-run the job (Actions, the run, "Re-run all jobs") to refresh SHA256SUMS.
+
+on:
+  push:
+    tags: ['fixtures-*']
+
+permissions:
+  contents: write
+
+jobs:
+  fixtures:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with: { ndk-version: r27c }
+
+      - name: cache test-app dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/testapp-deps
+          key: testapp-deps-openssl-3.4.1-ndk-r27c-v1
+      - name: test app
+        run: |
+          tools/fetch_testapp_deps.sh ~/testapp-deps --openssl 3.4.1
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          platform=$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -1)
+          BUILD_TOOLS=$build_tools ANDROID_JAR=$platform/android.jar tests/test-app/build_manual.sh
+          mkdir -p out && cp tests/test-app/build-manual/app-debug.apk out/testapp.apk
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          JARS_DIR: /home/runner/testapp-deps
+          OPENSSL_DIR: /home/runner/testapp-deps/openssl-3.4.1
+
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, flutter-version: '3.50.3', cache: true }
+      - name: Flutter app
+        run: |
+          tests/flutter-app/build.sh
+          cp tests/flutter-app/build/app/outputs/flutter-apk/app-release.apk out/flutterapp.apk
+
+      - name: Unity app (from this release, else the newest earlier fixtures release)
+        run: |
+          if gh release download "$TAG" --pattern unityapp.apk --dir out 2>/dev/null; then
+            echo "using the unityapp.apk attached to $TAG"
+          else
+            prev=$(gh release list --limit 100 --json tagName --jq '.[].tagName' | grep '^fixtures-' | grep -vx "$TAG" | sort -r | head -1 || true)
+            if [ -n "$prev" ] && gh release download "$prev" --pattern unityapp.apk --dir out; then
+              echo "carried unityapp.apk over from $prev"
+            else
+              echo "::warning::no unityapp.apk yet: upload one to the $TAG release, then re-run this job"
+            fi
+          fi
+
+      - name: publish
+        run: |
+          cd out
+          sha256sum *.apk > SHA256SUMS
+          cat SHA256SUMS
+          notes="APKs for tools/device_matrix.py: testapp and flutterapp built from this tag by CI, unityapp built with the Unity Editor (tests/unity-app). Checksums in SHA256SUMS."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" *.apk SHA256SUMS --clobber
+          else
+            gh release create "$TAG" *.apk SHA256SUMS \
+              --title "Test fixtures ${TAG#fixtures-}" --notes "$notes" --latest=false
+          fi

@@ -10,9 +10,8 @@ table below.
 1. Install the module zip, reboot, and enable adb. The phone needs working internet of its own, and
    an interception proxy it can reach that accepts direct TLS (Burp: "Support invisible proxying").
 2. Download the fixtures from the newest `fixtures-*` release (`testapp.apk`, `flutterapp.apk`,
-   `unityapp.apk`, checked against its `SHA256SUMS`), or build them. A downloaded APK carries the
-   release's signature: uninstall a fixture you built yourself before the matrix installs it.
-   Building:
+   `unityapp.apk`, checked against its `SHA256SUMS`), or build them. A fixture already on the phone
+   with another signature is uninstalled and replaced by the matrix. Building:
    - `tests/test-app/build_manual.sh` (see its README; `OPENSSL_DIR` adds the two native checks).
    - `tests/flutter-app/build.sh` (needs the Flutter SDK; the matrix writes the test host's current
      pin into the app, so a built APK does not go stale).
@@ -47,17 +46,20 @@ PH_DEVICE=<serial> tools/app_survey.sh <proxy-ip:port> 40 <package> <package> ..
 
 ## Publishing the fixtures
 
-When a fixture changes, build all three from one commit and publish them as a release on that
-commit, so nobody else needs the Flutter SDK or the Unity Editor:
+`.github/workflows/fixtures.yml` does it: push a tag named `fixtures-YYYY-MM-DD` on the commit to
+publish, and CI builds `testapp.apk` and `flutterapp.apk` from it and creates the tag's release
+with them, `unityapp.apk` and `SHA256SUMS`.
 
 ```sh
-sha256sum testapp.apk flutterapp.apk unityapp.apk > SHA256SUMS
-git tag fixtures-YYYY-MM-DD <commit> && git push origin fixtures-YYYY-MM-DD
-gh release create fixtures-YYYY-MM-DD testapp.apk flutterapp.apk unityapp.apk SHA256SUMS \
-    --title "Test fixtures YYYY-MM-DD" --notes "APKs for tools/device_matrix.py, built from this tag."
+git tag fixtures-YYYY-MM-DD && git push origin fixtures-YYYY-MM-DD
 ```
 
-The APK files are never committed.
+The Unity app needs the Unity Editor and is not built by CI: CI carries `unityapp.apk` over from the
+newest earlier fixtures release. When the Unity fixture changed (and for the first release), push
+the tag, upload the new `unityapp.apk` to the release CI created (Releases, edit, attach), then
+re-run the job (Actions, the run, "Re-run all jobs"): an `unityapp.apk` already on the tag's release
+wins, and `SHA256SUMS` is rewritten. Fixtures releases are never marked as the latest
+release, so the module's own releases stay the default download. The APK files are never committed.
 
 ## What the checks stand for
 
