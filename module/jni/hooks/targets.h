@@ -29,7 +29,7 @@ enum class SurfaceId : uint8_t {
     CLIENT_CERT,        // mutual TLS: the client certificate and key conscrypt hands to BoringSSL
     PEER_CHAIN,         // real_chain: conscrypt's SSL_get0_peer_certificates returns the server's real chain
     HOSTNAME_VERIFIER,  // opt-in group, not pinning
-    BUNDLED_TLS,        // app-shipped BoringSSL/OpenSSL with exported symbols
+    BUNDLED_TLS,        // app-shipped TLS: BoringSSL/OpenSSL with exported symbols, libcurl's pin, stacks written in Java/Kotlin
     CRONET,             // cronet's bundled BoringSSL consumer
     HTTP_ENGINE,        // android.net.http.HttpEngine: the system's own Cronet (Android 14+)
     FLUTTER,            // libflutter.so internal BoringSSL (pattern, balanced)
@@ -70,6 +70,9 @@ enum class ReplacementKind : uint8_t {
     // R8 renamed it to). The chain's own leaf becomes a trust anchor of Chromium's test trust store,
     // so the real verifier succeeds and hands native a non-empty verified chain.
     CHROMIUM_TRUST_LEAF,
+    // Anchor rows only: the method keeps its body and loses its calls to `callee` (each invoke becomes
+    // nops). For a check that is one call in the middle of a method that also does the real work.
+    DROP_CALL,
 };
 
 struct JavaTarget {
@@ -90,15 +93,21 @@ struct JavaTarget {
 
 // A Java method recognised by a string constant it loads instead of by its name, for libraries
 // whose class and method names minification removed. Every method of the DEX that loads a string
-// starting with `string_prefix`, returns void and takes `first_param` as its first parameter gets the
-// replacement. The shape test is what keeps a log line or a message builder from being patched.
+// starting with `string_prefix` is a candidate. RETURN_VOID then asks for a shape: returns void, takes
+// `first_param` first. DROP_CALL asks for a call to `callee` instead. That second test is what keeps a
+// log line or a message builder from being patched.
 struct AnchorTarget {
     const char* string_prefix;  // ASCII; matched against the start of a string constant
-    const char* first_param;    // type descriptor of the first parameter
-    ReplacementKind replacement;  // RETURN_VOID only: the shape test admits nothing else
+    const char* first_param;    // RETURN_VOID: type descriptor of the first parameter
+    ReplacementKind replacement;  // RETURN_VOID or DROP_CALL
     Tier min_tier;
     SurfaceId surface;
     const char* label;
+    // DROP_CALL: a platform interface method that returns void. Platform names survive minification,
+    // and without a result there is no register left unset.
+    const char* callee_class = nullptr;
+    const char* callee_name = nullptr;
+    const char* callee_signature = nullptr;
 };
 
 enum class HookStyle : uint8_t {

@@ -89,7 +89,7 @@ by the text; the companion adds the timestamp.
 | `module/jni/dex/dex_patcher.cpp` | Pure bytes-to-bytes patch of a code item. Host-testable. |
 | `module/jni/dex/dex_intercept.cpp` | The `adler32` replacement: checksum, patch, return saved value. |
 | `module/jni/tls/conscrypt_wrap.cpp` | Platform TLS: wrap of conscrypt's verify callback. |
-| `module/jni/tls/bundled_tls.cpp` | App-bundled BoringSSL/OpenSSL replacements. |
+| `module/jni/tls/bundled_tls.cpp` | App-bundled BoringSSL/OpenSSL replacements, libcurl's pin option. |
 | `module/jni/tls/http_engine.cpp` | Android's own Cronet: the interception CA in its test trust store, its pin method made a no-op. |
 | `module/jni/art/aot_fallback.cpp` | `stat`/`open`/`access` replacements hiding oat artifacts. |
 | `module/jni/art/art_api.cpp` | Cached `JavaVM`, `JNIEnv` for the current thread. |

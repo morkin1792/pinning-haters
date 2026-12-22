@@ -19,6 +19,7 @@ What runs, in order:
 1. `tests/dex_patcher/build_fixture.sh`: compiles `tests/dex_patcher/fixture/` (a shape-compatible
    stand-in for `okhttp3.CertificatePinner` with every overload in the production table, bodies with
    try/catch/finally, a `switch` payload and 4-byte instructions; `OkHostnameVerifier`;
+   BouncyCastle and Ktor stand-ins, the latter with minified names;
    `fixture.Extra` with abstract, native and boolean methods) to
    `build/classes.dex` with `d8 --min-api 30`.
 2. `test_dex_patcher classes.dex patched.dex`: runs the **production** Java table against the

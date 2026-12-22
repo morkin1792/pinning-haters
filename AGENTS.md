@@ -1683,3 +1683,16 @@ Android 17's conscrypt can encrypt the server name with a key from DNS. The prox
 key, and the relay and `real_chain` need the name. `SSL_set1_ech_config_list` returns success without
 setting anything, so the handshake goes out as on Android 16. Chromium's stacks get no hook: their
 source retries without it when the server did not negotiate it.
+
+### TLS written in Java or Kotlin, and curl's pin (2026-12-22)
+
+- **BouncyCastle** hands the server's certificate to `notifyServerCertificate` of a class the app
+  wrote. The row has no class name: the signature carries a BouncyCastle type.
+- **Ktor's CIO engine** checks trust in the middle of the method that also reads the server's key, so
+  that method must run. `DROP_CALL` turns only the `checkServerTrusted` call into nops. The method is
+  found by its error message, the callee by its platform name, so minified copies match.
+- `DROP_CALL` is limited to callees that return void: no register is left unset for the verifier.
+- Unlike the conscrypt wrap, the app's check does not run here. A wrapper that runs it and drops the
+  exception would need new code in the DEX, which the in-place patch cannot add.
+- **libcurl's pinned key** is dropped in the caller's import of `curl_easy_setopt`. The option numbers
+  are part of libcurl's ABI. libcurl linked into its caller has no such import.

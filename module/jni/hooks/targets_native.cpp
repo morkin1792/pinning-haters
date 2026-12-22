@@ -102,6 +102,9 @@ const NativeTarget kNativeTargets[] = {
     // libssl's own chain verification calls into libcrypto: a cross-library edge inside the bundle.
     {"libcrypto.so", "X509_verify_cert", nullptr, FN(tls::x509_verify_cert), &tls::orig_x509_verify_cert,
      GOT_IN_CONSUMER, Tier::MAX, SurfaceId::BUNDLED_TLS, "X509_verify_cert → 1"},
+    // A libcurl shipped as its own library. One linked into the caller has no such edge.
+    {"libcurl.so", "curl_easy_setopt", nullptr, FN(tls::curl_easy_setopt), &tls::orig_curl_easy_setopt, GOT_IN_CONSUMER,
+     Tier::MAX, SurfaceId::BUNDLED_TLS, "libcurl pinned public key option → dropped", nullptr, nullptr, true},
 
     // real_chain for app-bundled TLS with exported symbols: the getters a native pin check calls
     // after the handshake (libcurl's pinned public key, an app's own comparison). Same slots, same

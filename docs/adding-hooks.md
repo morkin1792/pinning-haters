@@ -107,7 +107,8 @@ struct JavaTarget {
 `tests/dex_patcher/test_dex_patcher.cpp` runs the **production table** against a d8-built fixture
 (`tests/dex_patcher/fixture/`) and asserts exact counts of patched methods per surface: `okhttp_ok == 6`
 (four OkHttp 3 and later overloads, two of OkHttp 2 in its old package), `hostname_ok == 4`,
-`cronet_ok == 4` and `chromium_ok == 2` (each class is there twice, once relocated), and the Apache
+`bouncy_ok == 2` (one overload per BouncyCastle API), `cronet_ok == 4` and `chromium_ok == 2` (each
+class is there twice, once relocated), and the Apache
 entries are absent (`absent == 3`). It also checks that looking for a row without writing finds the
 same methods and changes no byte. Adding an entry changes those numbers, so:
 
@@ -131,6 +132,10 @@ loads a string with that prefix, returns `void` and takes that first parameter b
 `return-void`. The shape test is the safety: a method that only logs or formats the same message
 has another signature. The search is one binary search over the sorted string table when the
 string is absent, and a walk over whole instructions (never raw code units) when it is present.
+When the check is one call inside a method that also does real work, use `DROP_CALL` instead: the
+method keeps its body and only its calls to `callee_*` become nops. The callee must be a platform
+method (its name survives minification) that returns `void` (no register is left unset). Ktor's
+`checkServerTrusted` call is the first user.
 Only add an anchor whose string is specific to the check and stable across the library's versions.
 The fixture's `a.b` is the model: one method to patch, two decoys that must stay untouched.
 

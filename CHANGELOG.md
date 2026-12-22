@@ -13,6 +13,10 @@ All notable changes to pinning-haters are recorded here. The format follows
   the host with the system libraries of Android 14 to 17; not yet seen on a device.
 - Encrypted client hello (Android 17): Android's TLS no longer encrypts the server name in a targeted
   app, so the proxy can read it. Not yet seen on a device.
+- `bundled_tls` covers TLS written in Java and Kotlin: BouncyCastle's client (both package names) and
+  Ktor's CIO engine, minified or not. Tested on the host with the published libraries.
+- `bundled_tls` drops libcurl's pinned public key when libcurl is a library of its own. Not yet seen
+  on a device.
 - The proxy redirect goes through a relay in the root companion: the firewall sends the app's
   connections to it, and it asks the proxy for each real destination with `CONNECT`, so any HTTP
   proxy works as it is (no "invisible proxying"). `companion.log` says where each connection was

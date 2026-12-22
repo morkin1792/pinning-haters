@@ -83,10 +83,11 @@ inline PatchResult patch_target(const View& view, const JavaTarget& target) {
 }
 
 // Patches every method of this DEX that matches `target` (see AnchorTarget) and returns how many.
-// Methods a named row already patched no longer load the string and are not counted again.
+// Methods a named row already patched no longer load the string and are not counted again; nor is a
+// method whose calls were already dropped.
 int patch_anchored(const View& view, const AnchorTarget& target);
-// Does the DEX carry a string the anchor keys on? One binary search; the cheap test that decides
-// whether a DEX with no named target class is worth making writable at all.
+// Does the DEX carry a string the anchor keys on (and, for DROP_CALL, refer to the callee)? A few
+// binary searches; the cheap test that decides whether a DEX with no named target class is worth making writable at all.
 bool anchor_present(const View& view, const AnchorTarget& target);
 
 

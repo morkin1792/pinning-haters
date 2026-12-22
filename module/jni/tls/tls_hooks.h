@@ -75,6 +75,7 @@ extern void* orig_ssl_set_custom_verify;
 extern void* orig_ssl_ctx_set_cert_verify_callback;
 extern void* orig_ssl_get_verify_result;
 extern void* orig_x509_verify_cert;
+extern void* orig_curl_easy_setopt;
 void ssl_ctx_set_verify(void* ctx, int mode, verify_cb cb);
 void ssl_set_verify(void* ssl, int mode, verify_cb cb);
 void ssl_ctx_set_custom_verify(void* ctx, int mode, custom_verify_cb cb);
@@ -82,5 +83,8 @@ void ssl_set_custom_verify(void* ssl, int mode, custom_verify_cb cb);
 void ssl_ctx_set_cert_verify_callback(void* ctx, cert_verify_cb cb, void* arg);
 long ssl_get_verify_result(const void* ssl);
 int x509_verify_cert(void* store_ctx);
+// libcurl's pinned public key is libcurl's own comparison, made after the handshake, so none of the
+// hooks above reaches it. The option that turns it on is dropped instead.
+int curl_easy_setopt(void* handle, int option, void* value);
 
 }  // namespace ph::tls

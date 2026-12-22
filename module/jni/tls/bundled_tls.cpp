@@ -23,10 +23,15 @@ void* orig_ssl_set_custom_verify = nullptr;
 void* orig_ssl_ctx_set_cert_verify_callback = nullptr;
 void* orig_ssl_get_verify_result = nullptr;
 void* orig_x509_verify_cert = nullptr;
+void* orig_curl_easy_setopt = nullptr;
 
 namespace {
 ssl_verify_result_t always_ok(void*, uint8_t*) { return ssl_verify_ok; }
 int always_one(void*, void*) { return 1; }
+
+// curl/curl.h; option numbers are part of libcurl's ABI and never change.
+constexpr int CURLOPT_PINNEDPUBLICKEY = 10230;
+constexpr int CURLOPT_PROXY_PINNEDPUBLICKEY = 10263;
 }  // namespace
 
 void ssl_ctx_set_verify(void* ctx, int, verify_cb) {
@@ -54,6 +59,15 @@ long ssl_get_verify_result(const void*) {
 }
 int x509_verify_cert(void*) {
     return 1;
+}
+// Variadic in curl.h, and always called with one value (a pointer, a long or a curl_off_t). arm64
+// Android passes that value in x2 whether or not the callee is variadic, so it goes through as is.
+int curl_easy_setopt(void* handle, int option, void* value) {
+    if (option == CURLOPT_PINNEDPUBLICKEY || option == CURLOPT_PROXY_PINNEDPUBLICKEY) {
+        PH_LOGD("[bundled_tls] libcurl pinned public key dropped");
+        return 0;  // CURLE_OK
+    }
+    return reinterpret_cast<int (*)(void*, int, void*)>(orig_curl_easy_setopt)(handle, option, value);
 }
 
 }  // namespace ph::tls

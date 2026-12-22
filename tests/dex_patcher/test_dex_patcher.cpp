@@ -78,7 +78,7 @@ int main(int argc, char** argv) {
     // 1. The production table against the fixture: every OkHttp overload patches; hostname
     //    targets patch (the gate is the hook manager's job, not the patcher's); Apache is absent.
     //    Looking without writing finds the same methods and changes nothing.
-    int okhttp_ok = 0, hostname_ok = 0, absent = 0, reporter_ok = 0, cronet_ok = 0, chromium_ok = 0;
+    int okhttp_ok = 0, hostname_ok = 0, absent = 0, reporter_ok = 0, cronet_ok = 0, chromium_ok = 0, bouncy_ok = 0;
     for (size_t i = 0; i < kJavaTargetCount; i++) {
         const JavaTarget& t = kJavaTargets[i];
         const std::vector<uint8_t> before = patched;
@@ -94,6 +94,9 @@ int main(int argc, char** argv) {
             CHECK(present);
             CHECK(r == PatchResult::OK);
             okhttp_ok += m.patched;
+        } else if (!t.class_descriptor && t.surface == SurfaceId::BUNDLED_TLS) {
+            CHECK(r == PatchResult::OK);
+            bouncy_ok += m.patched;
         } else if (!t.class_descriptor || strstr(t.class_descriptor, "okhttp3/internal/tls")) {
             CHECK(present);
             CHECK(r == PatchResult::OK);
@@ -130,6 +133,7 @@ int main(int argc, char** argv) {
     }
     CHECK(okhttp_ok == 6);  // four okhttp3 overloads, two com.squareup.okhttp
     CHECK(hostname_ok == 4);  // OkHostnameVerifier's two overloads, a.c and its nested lambda-like class
+    CHECK(bouncy_ok == 2);    // a.e.a's two overloads, one per BouncyCastle API; not the unrelated third
     CHECK(absent == 3);  // Apache: not in the fixture
     CHECK(cronet_ok == 4 && chromium_ok == 2);  // org.chromium and its copy in com.vendor.chromium
     CHECK(reporter_ok == 1);
@@ -295,7 +299,7 @@ int main(int argc, char** argv) {
     //     decoys that carry the same string in other shapes (a value-returning method, a void one
     //     whose first parameter is an int).
     {
-        CHECK(kAnchorTargetCount == 1);
+        CHECK(kAnchorTargetCount == 2);
         const JavaTarget a{"La/b;", "a", "(Ljava/lang/String;Ljava/util/List;)V", ReplacementKind::RETURN_VOID, Tier::MAX,
                            SurfaceId::OKHTTP_PINNER, "test"};
         const JavaTarget b{"La/b;", "b", "(Ljava/lang/String;)Ljava/lang/String;", ReplacementKind::RETURN_VOID, Tier::MAX,
@@ -324,6 +328,46 @@ int main(int argc, char** argv) {
                                 SurfaceId::OKHTTP_PINNER, "test"};
         CHECK(patch_anchored(vc, none) == 0);
         CHECK(anchor_present(vc, kAnchorTargets[0]) && !anchor_present(vc, none));
+    }
+
+    // 1g. DROP_CALL. The method that has both the message and the call loses the call, three units of
+    //     it, and keeps every other instruction; a method with only one of the two is left alone.
+    {
+        const AnchorTarget& ktor = kAnchorTargets[1];
+        CHECK(ktor.replacement == ReplacementKind::DROP_CALL && anchor_present(v, ktor));
+        const char* chain = "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V";
+        const JavaTarget d_a{"La/d;", "a", "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)Ljava/lang/String;",
+                             ReplacementKind::DROP_CALL, Tier::MAX, SurfaceId::BUNDLED_TLS, "test"};
+        const JavaTarget d_b{"La/d;", "b", chain, ReplacementKind::DROP_CALL, Tier::MAX, SurfaceId::BUNDLED_TLS, "test"};
+        const auto units = [](const CodeItem* c) { return std::vector<uint16_t>(insns_of(c), insns_of(c) + c->insns_size); };
+        const int32_t callee = v.find_method(ktor.callee_class, ktor.callee_name, ktor.callee_signature);
+        CHECK(callee >= 0);
+        const std::vector<uint8_t> whole = patched;
+        const std::vector<uint16_t> a_before = units(find_code(v, d_a)), b_before = units(find_code(v, d_b));
+        CHECK(patch_anchored(v, ktor) == 1);
+        const std::vector<uint16_t> a_after = units(find_code(v, d_a));
+        size_t at = 0;
+        while (at < a_before.size() && a_before[at] == a_after[at]) at++;
+        CHECK(at + 3 <= a_before.size() && (a_before[at] & 0xff) == OPCODE_INVOKE_INTERFACE && a_before[at + 1] == callee);
+        for (size_t u = 0; u < 3; u++) CHECK(a_after[at + u] == OP_NOP);
+        for (size_t u = at + 3; u < a_after.size(); u++) CHECK(a_after[u] == a_before[u]);
+        CHECK(units(find_code(v, d_b)) == b_before);
+        size_t changed = 0;
+        for (size_t i = 0; i < whole.size(); i++) changed += whole[i] != patched[i];
+        CHECK(changed > 0 && changed <= 6);  // the three units and nothing else in the whole DEX
+        CHECK(patch_anchored(v, ktor) == 0);
+
+        // The /range form, which a method with many registers uses: same length, same index position.
+        std::vector<uint8_t> copy = original;
+        View vc;
+        CHECK(open(copy.data(), copy.size(), &vc));
+        uint16_t* insns = const_cast<uint16_t*>(insns_of(find_code(vc, d_a)));
+        insns[at] = static_cast<uint16_t>((insns[at] & 0xff00) | OPCODE_INVOKE_INTERFACE_RANGE);
+        CHECK(patch_anchored(vc, ktor) == 1 && insns[at] == OP_NOP && insns[at + 2] == OP_NOP);
+
+        AnchorTarget other = ktor;
+        other.callee_name = "checkClientTrusted";  // not referenced by this DEX
+        CHECK(!anchor_present(vc, other) && patch_anchored(vc, other) == 0);
     }
 
     // 2. Bytes: return-void first, nop to insns_size, header fields untouched.
@@ -402,6 +446,7 @@ int main(int argc, char** argv) {
         View tv;
         if (!open(trunc.data(), trunc.size(), &tv)) continue;
         for (size_t i = 0; i < kJavaTargetCount; i++) patch_target(tv, kJavaTargets[i]);  // any result; no crash
+        for (size_t i = 0; i < kAnchorTargetCount; i++) patch_anchored(tv, kAnchorTargets[i]);
     }
     {
         std::vector<uint8_t> bad = original;

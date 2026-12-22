@@ -117,10 +117,13 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   verified on a device; the module does not count on it.
 - **The `balanced` and `compat` tiers themselves.** No inline or pattern backend ships in v0.2.0.
   Raising the tier changes the coverage lines, not what is installed (`docs/stealth-tiers.md`).
-- **libcurl `CURLOPT_PINNEDPUBLICKEY`.** curl compares the public key hash itself, inside libcurl,
-  after the TLS backend has returned. The bundled-TLS hooks in `libcurl.so`'s GOT disable chain
-  verification but do not reach curl's own comparison. Needs a per-library target (`balanced`,
-  inline in libcurl, or a GOT edge if a future curl build calls out for the hash).
+- **libcurl `CURLOPT_PINNEDPUBLICKEY`** is dropped where the app sets it, when libcurl is a shared
+  library and its caller another one. With libcurl linked into its caller there is no import to
+  rewrite and curl still compares the key itself; that needs an inline hook (`balanced`, not shipped).
+- **TLS written in Java or Kotlin.** BouncyCastle is found by a method name and a type of the library,
+  so a build that minified those names is not found (Ktor is, by its error message). For both, the
+  app's own check does not run, unlike with Android's TLS; code that waits for its own check to have
+  been called would notice. `real_chain` does not apply. Other Java TLS stacks are not covered.
 - **App-specific post-handshake checks.** Code that calls `getPeerCertificates()` and compares
   digests, `WebViewClient.onReceivedSslError` overrides, Certificate Transparency interceptors: these
   are per-app Java targets, not a default list. `docs/adding-hooks.md` describes how to add one.

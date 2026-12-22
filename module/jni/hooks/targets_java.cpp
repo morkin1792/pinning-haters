@@ -50,6 +50,16 @@ const JavaTarget kJavaTargets[] = {
     CONSCRYPT_ROW("Lorg/conscrypt/ConscryptFileDescriptorSocket;", "ConscryptFileDescriptorSocket"),
 #undef CONSCRYPT_ROW
 
+    // BouncyCastle's own TLS client, new API (org.bouncycastle.tls) and old (org.bouncycastle.crypto.tls).
+    // It never decides about the server: it hands the certificate to the notifyServerCertificate of a
+    // TlsAuthentication the app wrote (or of BouncyCastle's JSSE provider), which refuses by throwing.
+    // Every implementation returns at once instead. The interface belongs to the library, so an app that
+    // minified BouncyCastle's names away is not found.
+    {nullptr, "notifyServerCertificate", "(Lorg/bouncycastle/tls/TlsServerCertificate;)V", RETURN_VOID, Tier::MAX,
+     SurfaceId::BUNDLED_TLS, "BouncyCastle TLS: notifyServerCertificate(TlsServerCertificate), any class"},
+    {nullptr, "notifyServerCertificate", "(Lorg/bouncycastle/crypto/tls/Certificate;)V", RETURN_VOID, Tier::MAX,
+     SurfaceId::BUNDLED_TLS, "BouncyCastle TLS: notifyServerCertificate(Certificate), old API, any class"},
+
     // Certificate Transparency (com.appmattus, com.babylon before 2.0) runs after the handshake on the
     // negotiated chain, as an OkHttp interceptor, a HostnameVerifier wrapper or a TrustManager
     // wrapper. All three consult enabledForCertificateTransparency(host) first; answering false
@@ -85,7 +95,8 @@ const JavaTarget kJavaTargets[] = {
     // and the request dies with ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN. Both builder methods become
     // `return this`: no pin is ever registered and the exemption keeps its default (on). The names
     // are the contract between Cronet's API and implementation jars, so minification keeps them.
-    // Embedded Cronet only; android.net.http.HttpEngine is bootclasspath and out of reach here.
+    // Embedded Cronet only: android.net.http.HttpEngine is precompiled boot class path code, which no
+    // DEX patch reaches. tls/http_engine.cpp covers it through JNI.
     {"Lorg/chromium/net/impl/CronetEngineBuilderImpl;", "addPublicKeyPins",
      "(Ljava/lang/String;Ljava/util/Set;ZLjava/util/Date;)Lorg/chromium/net/impl/CronetEngineBuilderImpl;", RETURN_THIS,
      Tier::MAX, SurfaceId::CRONET_PINS, "Cronet CronetEngineBuilderImpl.addPublicKeyPins"},
@@ -143,6 +154,13 @@ const AnchorTarget kAnchorTargets[] = {
     // the message with the text that follows it, hence a prefix.
     {"Certificate pinning failure!", "Ljava/lang/String;", RETURN_VOID, Tier::MAX, SurfaceId::OKHTTP_PINNER,
      "OkHttp CertificatePinner with minified names (found by its failure message)"},
+    // Ktor's CIO engine speaks TLS in Kotlin, so no handshake reaches conscrypt. Its trust check, the
+    // app's X509TrustManager and any pin inside it included, is one call in the method that reads the
+    // server's certificate message; that method also picks the certificate for the key exchange, so it
+    // must run. The same method and messages in Ktor 1.x to 3.x.
+    {"Server sent no certificate", nullptr, DROP_CALL, Tier::MAX, SurfaceId::BUNDLED_TLS,
+     "Ktor CIO TLS: X509TrustManager.checkServerTrusted call (found by the method's error message)",
+     "Ljavax/net/ssl/X509TrustManager;", "checkServerTrusted", "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V"},
 };
 const size_t kAnchorTargetCount = sizeof(kAnchorTargets) / sizeof(kAnchorTargets[0]);
 

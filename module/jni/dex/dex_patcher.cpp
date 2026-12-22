@@ -28,7 +28,8 @@ Template template_for(ReplacementKind kind) {
         case ReplacementKind::RETURN_THIS: break;  // needs the code item: see patch_code_item
         case ReplacementKind::INTERCEPTOR_PROCEED:
         case ReplacementKind::RETURN_NEW_INSTANCE:
-        case ReplacementKind::CHROMIUM_TRUST_LEAF: break;  // handled by their own patch_code_item_* functions
+        case ReplacementKind::CHROMIUM_TRUST_LEAF:
+        case ReplacementKind::DROP_CALL: break;  // handled by their own functions
     }
     return {{RETURN_VOID_UNIT, 0}, 1, 0};
 }
@@ -67,9 +68,24 @@ bool loads_string_in(const CodeItem* code, size_t bytes_available, uint32_t lo, 
     return false;
 }
 
-}  // namespace
+// Turns every interface call to `method` into nops and returns how many there were. The caller has
+// walked the same code with loads_string_in, so the instruction lengths add up.
+int drop_calls(CodeItem* code, uint32_t method) {
+    const size_t units = code->insns_size;
+    uint16_t* insns = insns_of(code);
+    int dropped = 0;
+    for (size_t i = 0; i < units;) {
+        const size_t n = insn_units(insns + i, units - i);
+        const uint8_t op = insns[i] & 0xff;
+        if ((op == OPCODE_INVOKE_INTERFACE || op == OPCODE_INVOKE_INTERFACE_RANGE) && n == 3 && insns[i + 1] == method) {
+            insns[i] = insns[i + 1] = insns[i + 2] = OP_NOP;
+            dropped++;
+        }
+        i += n;
+    }
+    return dropped;
+}
 
-namespace {
 // [lo, end) of the string ids that start with `prefix`. string_ids are sorted, so the strings sharing
 // an ASCII prefix are one contiguous run; an empty range is the usual answer, after one binary search.
 bool prefix_range(const View& v, const char* prefix, uint32_t* lo_out, uint32_t* end_out) {
@@ -92,13 +108,18 @@ bool prefix_range(const View& v, const char* prefix, uint32_t* lo_out, uint32_t*
 
 bool anchor_present(const View& v, const AnchorTarget& target) {
     uint32_t lo, end;
-    return prefix_range(v, target.string_prefix, &lo, &end);
+    return prefix_range(v, target.string_prefix, &lo, &end) &&
+           (target.replacement != ReplacementKind::DROP_CALL ||
+            v.find_method(target.callee_class, target.callee_name, target.callee_signature) >= 0);
 }
 
 int patch_anchored(const View& v, const AnchorTarget& target) {
-    if (target.replacement != ReplacementKind::RETURN_VOID) return 0;
+    const bool drop = target.replacement == ReplacementKind::DROP_CALL;
+    if (!drop && target.replacement != ReplacementKind::RETURN_VOID) return 0;
     uint32_t lo, end;
     if (!prefix_range(v, target.string_prefix, &lo, &end)) return 0;
+    const int32_t callee = drop ? v.find_method(target.callee_class, target.callee_name, target.callee_signature) : -1;
+    if (drop && callee < 0) return 0;
 
     const auto* defs = v.at<ClassDef>(v.hdr->class_defs_off, v.hdr->class_defs_size);
     if (!defs) return 0;
@@ -108,8 +129,12 @@ int patch_anchored(const View& v, const AnchorTarget& target) {
             if (m.code_off == 0 || (m.access_flags & (ACC_NATIVE | ACC_ABSTRACT))) return true;
             const MethodId* id = v.method_id(m.method_idx);
             auto* code = const_cast<CodeItem*>(v.at<CodeItem>(m.code_off));
-            if (!id || !code || !anchor_shape(v, id->proto_idx, target.first_param)) return true;
+            if (!id || !code || (!drop && !anchor_shape(v, id->proto_idx, target.first_param))) return true;
             if (!loads_string_in(code, v.available_from(m.code_off), lo, end)) return true;
+            if (drop) {
+                if (drop_calls(code, static_cast<uint32_t>(callee)) > 0) patched++;
+                return true;
+            }
             if (patch_code_item(code, v.available_from(m.code_off), target.replacement) == PatchResult::OK) patched++;
             return true;
         });
