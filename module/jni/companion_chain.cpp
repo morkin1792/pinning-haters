@@ -199,13 +199,13 @@ bool root_hash(const std::vector<uint8_t>& der, unsigned long* hash) {
 
 // The interception proxy sends its own CA after the certificate it makes up for the host: a TLS
 // handshake with it, for any name, ends with that CA. Burp, mitmproxy and Caido all do.
-bool ca_from_proxy(const std::string& redirect, Ca* out) {
+bool ca_from_proxy(const std::string& redirect, int timeout_ms, Ca* out) {
     if (redirect.empty()) return false;
     pthread_once(&g_ssl_once, load_ssl);
     if (!g_ssl_ok) return false;
-    // The app waits 6 s for the whole answer (tls/peer_chain.cpp), mount included. A plain HTTP proxy
-    // wants CONNECT first; a listener that only takes redirected TLS refuses it and gets the handshake.
-    const long deadline = net::deadline_in(3000);
+    // A plain HTTP proxy wants CONNECT first; a listener that only takes redirected TLS refuses it and
+    // gets the handshake.
+    const long deadline = net::deadline_in(timeout_ms);
     std::string error;
     int status = 0;
     int fd = net::connect_through(redirect, "example.com", 443, deadline, &error, &status);
@@ -368,7 +368,8 @@ bool proxy_ca(pid_t pid, uid_t uid, const std::string& package, const std::strin
     }
     std::vector<Ca> cas;
     Ca from_proxy;
-    const bool fetched = ca_from_proxy(redirect, &from_proxy);
+    // The app waits 6 s for the whole answer (tls/peer_chain.cpp), mount included.
+    const bool fetched = ca_from_proxy(redirect, 3000, &from_proxy);
     if (fetched) cas.push_back(std::move(from_proxy));
     else cas = user_cas(uid);
     if (cas.empty()) {
@@ -598,6 +599,49 @@ bool reads_system_ca_files(const char* package) {
     }
     globfree(&g);
     return found;
+}
+
+bool has_http_engine() {
+    // One library per module version; the module's Google Play updates changed its name twice.
+    for (const char* pattern : {"libhttpengine.so", "libmainlinecronet.*", "libcronet.*"}) {
+        glob_t g{};
+        const bool found = glob((std::string("/apex/com.android.tethering/lib64/") + pattern).c_str(), 0, nullptr, &g) == 0;
+        globfree(&g);
+        if (found) return true;
+    }
+    return false;
+}
+
+std::vector<uint8_t> interception_cas(unsigned uid, const std::string& redirect) {
+    // One proxy at a time is the normal case, so one entry. The lock is held during the fetch: the
+    // processes of an app start together and should not each ask the proxy.
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static std::string cached_for;
+    static time_t cached_until = 0;
+    static Ca cached;  // empty der: the proxy did not answer or sent no root
+    std::vector<Ca> cas;
+    if (!redirect.empty()) {
+        pthread_mutex_lock(&lock);
+        const time_t now = time(nullptr);
+        if (redirect != cached_for || now >= cached_until || cached_until - now > 60) {
+            Ca ca;
+            const bool fetched = ca_from_proxy(redirect, 1500, &ca);
+            cached = fetched ? std::move(ca) : Ca{};
+            cached_for = redirect;
+            cached_until = time(nullptr) + (fetched ? 60 : 20);
+        }
+        if (!cached.der.empty()) cas.push_back(cached);
+        pthread_mutex_unlock(&lock);
+    }
+    if (cas.empty()) cas = user_cas(uid);
+    std::vector<uint8_t> out;
+    for (const Ca& ca : cas) {
+        const auto len = static_cast<uint32_t>(ca.der.size());
+        if (out.size() + 4 + len > ipc::CHAIN_MAX) break;
+        out.insert(out.end(), reinterpret_cast<const uint8_t*>(&len), reinterpret_cast<const uint8_t*>(&len) + 4);
+        out.insert(out.end(), ca.der.begin(), ca.der.end());
+    }
+    return out;
 }
 
 void serve(int request_fd, int pid, unsigned uid, const char* package, const char* proxy, const char* redirect,

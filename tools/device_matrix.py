@@ -59,6 +59,7 @@ EXPECT = {
     "static_openssl":        (F, P, P, P),
     "dynamic_openssl":       (None, None, F, P),
     "cronet_pins":           (F, P, P, P),
+    "http_engine_pins":      (F, P, P, P),  # SKIP where Android has no HttpEngine
     "client_cert":           (None, None, None, None),
     "client_cert_keystore":  (None, None, None, None),
     "webview":               (F, P, P, P),

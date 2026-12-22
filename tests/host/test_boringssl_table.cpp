@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Host-side test for the static-BoringSSL table locator: synthetic ADRP+ADD decoding, then (for
 // every library given on the command line: libflutter.so builds, WebRTC, OpenTok, …) a file "load" — PT_LOADs copied to their vaddrs,
-// R_AARCH64_RELATIVE applied — and a run of the real locator over it.
+// R_AARCH64_RELATIVE applied — and a run of the real locator over it. The same loader serves the
+// HttpEngine pin table locator (tls/http_engine.cpp): made-up tables first, then real libraries.
 #include <elf.h>
 #include <fcntl.h>
 #include <link.h>
@@ -16,6 +17,7 @@
 #include "log/log.h"
 #include "tls/boringssl_table.h"
 #include "tls/chain_swap.h"
+#include "tls/http_engine.h"
 #include "tls/openssl_table.h"
 
 using namespace ph;
@@ -61,8 +63,58 @@ static int synthetic() {
     return 0;
 }
 
+// The pin method's row among others in a made-up JNI registration table.
+static int http_engine_table() {
+    alignas(16) static char strings[256];
+    static uintptr_t table[12];
+    static uint32_t code[16];
+    const auto text = reinterpret_cast<uintptr_t>(strings), rows = reinterpret_cast<uintptr_t>(table),
+               exec = reinterpret_cast<uintptr_t>(code);
+    strcpy(strings, "MName");
+    strcpy(strings + 16, "(JLjava/lang/String;)V");
+    strcpy(strings + 64, "(JLjava/lang/String;[[BZJ)V");
+    strcpy(strings + 128, "(JLjava/lang/Object;Ljava/lang/Object;ZJ)V");
+    const ElfW(Half) count = 4;
+    ElfW(Phdr) ph[count] = {};
+    auto segment = [&](int i, uint32_t type, uint32_t flags, uintptr_t start, size_t size) {
+        ph[i].p_type = type;
+        ph[i].p_flags = flags;
+        ph[i].p_vaddr = start;
+        ph[i].p_memsz = size;
+    };
+    segment(0, PT_LOAD, PF_R, text, sizeof(strings));
+    segment(1, PT_LOAD, PF_R | PF_W, rows, sizeof(table));
+    segment(2, PT_LOAD, PF_R | PF_X, exec, sizeof(code));
+    segment(3, PT_GNU_RELRO, PF_R, rows, sizeof(table));
+    got::Library lib{};
+    lib.phdr = ph;
+    lib.phnum = count;
+    auto row = [&](int i, uintptr_t name, uintptr_t sig, uintptr_t fn) {
+        table[i * 3] = name;
+        table[i * 3 + 1] = sig;
+        table[i * 3 + 2] = fn;
+    };
+    void** const third = reinterpret_cast<void**>(&table[8]);
+    row(0, text, text + 16, exec);
+    CHECK(http_engine::locate_add_pkp_slot(lib) == nullptr);
+    row(2, text, text + 64, exec + 8);
+    CHECK(http_engine::locate_add_pkp_slot(lib) == third);
+    row(2, text, text + 128, exec + 8);
+    CHECK(http_engine::locate_add_pkp_slot(lib) == third);
+    row(2, text, text + 64, text);  // the code pointer is not code
+    CHECK(http_engine::locate_add_pkp_slot(lib) == nullptr);
+    row(2, 0, text + 64, exec + 8);  // no name
+    CHECK(http_engine::locate_add_pkp_slot(lib) == nullptr);
+    row(2, text, text + 64, exec + 8);
+    row(3, text, text + 128, exec + 12);  // two candidates: never guess
+    CHECK(http_engine::locate_add_pkp_slot(lib) == nullptr);
+    return 0;
+}
+
+enum class Expect { BORINGSSL, OPENSSL, HTTP_ENGINE };
+
 // Loads an ELF file the way the dynamic linker would lay it out, enough for read-only scanning.
-static int locate_in_file(const char* path, bool expect_found) {
+static int locate_in_file(const char* path, Expect expect) {
     const int fd = open(path, O_RDONLY);
     if (fd < 0) { perror(path); return 1; }
     struct stat st{};
@@ -180,6 +232,20 @@ static int locate_in_file(const char* path, bool expect_found) {
     lib.phdr = ph;
     lib.phnum = eh->e_phnum;
     snprintf(lib.path, sizeof(lib.path), "%s", path);
+    void** const pins = http_engine::locate_add_pkp_slot(lib);
+    CHECK((pins != nullptr) == (expect == Expect::HTTP_ENGINE));
+    if (pins) {
+        printf("%s: addPkp code pointer at 0x%zx -> 0x%zx\n", path, reinterpret_cast<uintptr_t>(pins) - base,
+               reinterpret_cast<uintptr_t>(*pins) - base);
+        void* const before = *pins;
+        CHECK(http_engine::install(lib) == PatternResult::ABSENT);  // the same library inside an app
+        CHECK(*pins == before);
+        snprintf(lib.path, sizeof(lib.path), "/apex/com.android.tethering/lib64/%s", got::basename_of(path));
+        CHECK(http_engine::install(lib) == PatternResult::APPLIED);
+        munmap(region, span);
+        munmap(file, st.st_size);
+        return 0;
+    }
     bool has_strings = false;
     void** slot = boringssl_table::locate_session_verify_slot(lib, &has_strings);
     // The OpenSSL backend over the same file: a BoringSSL must read as "not OpenSSL", an OpenSSL
@@ -189,7 +255,7 @@ static int locate_in_file(const char* path, bool expect_found) {
     void** connect_slots[2] = {};
     const size_t connect_count = openssl_table::locate_connect_slots(lib, &has_openssl, &ex, connect_slots);
     void** connect_slot = connect_count ? connect_slots[0] : nullptr;
-    if (!expect_found) {
+    if (expect == Expect::OPENSSL) {
         // An OpenSSL build: same purpose strings, no method table. The locator must say so, never guess.
         CHECK(has_strings);
         CHECK(slot == nullptr);
@@ -309,14 +375,21 @@ int chain_swap_checks() {
 int main(int argc, char** argv) {
     if (synthetic()) return 1;
     if (chain_swap_checks()) return 1;
-    bool expect_found = true;
+    if (http_engine_table()) return 1;
+    Expect expect = Expect::BORINGSSL;
+    int libraries = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--absent") == 0) {
-            expect_found = false;
+            expect = Expect::OPENSSL;
             continue;
         }
-        if (locate_in_file(argv[i], expect_found)) return 1;
+        if (strcmp(argv[i], "--http-engine") == 0) {
+            expect = Expect::HTTP_ENGINE;
+            continue;
+        }
+        libraries++;
+        if (locate_in_file(argv[i], expect)) return 1;
     }
-    printf("test_boringssl_table: %d checks passed (%d libraries)\n", checks, argc - 1);
+    printf("test_boringssl_table: %d checks passed (%d libraries)\n", checks, libraries);
     return 0;
 }

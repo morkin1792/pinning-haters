@@ -37,6 +37,7 @@ const char* surface_name(SurfaceId id) {
         case SurfaceId::HOSTNAME_VERIFIER: return "hostname_verifier";
         case SurfaceId::BUNDLED_TLS: return "bundled_tls";
         case SurfaceId::CRONET: return "cronet";
+        case SurfaceId::HTTP_ENGINE: return "http_engine";
         case SurfaceId::FLUTTER: return "flutter";
         case SurfaceId::STATIC_BORINGSSL: return "static_boringssl";
         case SurfaceId::STATIC_OPENSSL: return "static_openssl";
@@ -114,6 +115,7 @@ uint8_t surface_bit(SurfaceId s) {
         case SurfaceId::HOSTNAME_VERIFIER: return SURFACE_JAVA_DEX;
         case SurfaceId::BUNDLED_TLS:
         case SurfaceId::CRONET:
+        case SurfaceId::HTTP_ENGINE:
         // Flutter's TLS *is* a bundled BoringSSL; only Dart-side pin checks are a foreign-runtime matter.
         case SurfaceId::FLUTTER:
         case SurfaceId::STATIC_BORINGSSL:
@@ -349,8 +351,8 @@ void check_markers(const got::Library* libs, size_t count, bool seen[SURFACES]) 
                 if (!got::is_app_private(libs[i].path) || libs[i].bias == self_base()) continue;
                 if (name_in_list(PH_CHROMIUM_LIBS, base)) continue;
                 if (!got::segments_contain(libs[i], marker.needle)) continue;
-            } else if (!name_matches(marker.library, base)) {
-                continue;
+            } else if (!name_matches(marker.library, base) || strncmp(libs[i].path, "/apex/", 6) == 0) {
+                continue;  // Android's own Cronet is the http_engine surface, not a bundled one
             }
             seen[static_cast<int>(marker.surface)] = true;
             log::coverage(marker.surface, "present=yes reachable=no required_tier=%s current_tier=%s lib=%s note=\"%s\"",

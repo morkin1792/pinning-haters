@@ -7,6 +7,12 @@ All notable changes to pinning-haters are recorded here. The format follows
 
 ### Added
 
+- `http_engine` surface: apps that use Android's own Cronet (`android.net.http.HttpEngine`, Android 14
+  and later) accept the proxy, with their public-key pins ignored. The proxy's CA is taken from the
+  proxy or from the user certificates and added to the trust store Cronet keeps for tests. Tested on
+  the host with the system libraries of Android 14 to 17; not yet seen on a device.
+- Encrypted client hello (Android 17): Android's TLS no longer encrypts the server name in a targeted
+  app, so the proxy can read it. Not yet seen on a device.
 - The proxy redirect goes through a relay in the root companion: the firewall sends the app's
   connections to it, and it asks the proxy for each real destination with `CONNECT`, so any HTTP
   proxy works as it is (no "invisible proxying"). `companion.log` says where each connection was

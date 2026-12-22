@@ -39,8 +39,10 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
 
 ## Chromium outside the app's own DEX
 
-- **`android.net.http.HttpEngine`** (Android 14 and later) is Cronet as part of the system. Its
-  Java verifier and its pin API are on the boot class path, where no DEX patch reaches. Not covered.
+- **`android.net.http.HttpEngine`** (Android 14 and later) is Cronet as part of the system. It is
+  covered (`http_engine` in `docs/coverage.md`) but has not been seen working on a device yet. It
+  needs the proxy's CA: from the proxy set in `redirect`, which must be running when the app starts,
+  or from the phone's user certificates. Without one the app keeps refusing the proxy.
 - **Cronet delivered by Google Play Services** is patched if that copy keeps the simple names of
   Cronet's classes; the package may differ. Unverified.
 

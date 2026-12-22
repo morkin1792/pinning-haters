@@ -1648,3 +1648,38 @@ leaf names an IPv4 address, that address is what the companion connects to, send
 
 Verified on the K20 with an app that dials four addresses: with `real_chain` off all 16 connections
 close after the handshake; with it on the requests are answered.
+
+### HttpEngine: Cronet's own test trust store, and the JNI registration table (2026-12-22)
+
+`android.net.http.HttpEngine` is Cronet inside the Tethering module: Java on the boot class path
+(precompiled, no DEX patch) and a native library with BoringSSL built in. Google Play updates the
+module, so names and layout do not follow the Android version. Everything is found by shape.
+
+- **Trust goes through a store Cronet already has.** `X509Util` asks a second trust manager, meant for
+  tests, when the system one refuses a chain. The interception CA is put there through JNI. Cronet's
+  verdict is then genuine, any other certificate is judged as before, and no code changes. Its
+  `addTestRootCertificate` needs the application context, which does not exist yet, so the store is
+  filled directly; there are two class layouts and both are handled.
+- **It runs in `postAppSpecialize`, not when the library loads.** Library loads are handled under
+  `g_lock`; calling into Java there can load classes and libraries and deadlock. At start-up no app
+  code runs, so Cronet's own lock is not needed either.
+- **The companion supplies the CA**: from the proxy in `redirect`, with 1.5 s at most because the app
+  waits, cached for a minute (20 s for a failure), else the user CA store.
+- **Pins: one native method becomes a no-op.** All `addPublicKeyPins` calls end in one JNI method,
+  whose entry in the library's `JNINativeMethod` table (RELRO) is recognised by its signature; two
+  matches mean no patch. Pins are skipped by default for a CA that is not built in, so this matters
+  when the app turns that off, or when `trust_proxy_ca` makes the CA look built in.
+- **Android 17 loads the library in Zygote**, methods registered, table no longer read. There the
+  method is registered again with `RegisterNatives`, the public JNI call. The result is the same
+  function pointer the table swap leads to, so it adds no new kind of trace, and it does not touch the
+  method's entry point.
+- `cronet` markers skip libraries under `/apex/`.
+
+Host tests only. The K20 is Android 11 and has no HttpEngine.
+
+### Encrypted client hello is dropped, not faked (2026-12-22)
+
+Android 17's conscrypt can encrypt the server name with a key from DNS. The proxy lacks the private
+key, and the relay and `real_chain` need the name. `SSL_set1_ech_config_list` returns success without
+setting anything, so the handshake goes out as on Android 16. Chromium's stacks get no hook: their
+source retries without it when the server did not negotiate it.

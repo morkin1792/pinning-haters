@@ -50,6 +50,9 @@ What runs, in order:
    on a rooted device; a new build that breaks the locator fails here, before it fails on a device.
    Run once on 2026-12-22 over 21 official release engines, Flutter 2.0.0 to 3.50.4: the slot was
    found in all of them, and matched the symbol table in the seven that ship one.
+   Libraries after `--http-engine` must yield the pin method's entry of `tls/http_engine.cpp`. The
+   runner passes `tools/reference-libs/httpengine/*.so` (gitignored): the Cronet inside the Tethering
+   module of the Android 14, 15, 16 and 17 images.
 6. `test_self_remap`: the test binary re-maps its own mappings with `hide/self_remap.cpp`, then
    checks that `/proc/self/maps` no longer names the file while code, `.rodata`, `.data` and `.bss`
    all survived. Same code path the module runs in an app after hooking.
@@ -58,6 +61,9 @@ What runs, in order:
 8. `d8 --min-api 30 --output ... patched.dex`: **re-dexes the patched DEX**. d8 parses every
    instruction of every method when it reads a `.dex` input, so a broken nop-fill or a try/handler
    address off an instruction boundary fails here.
+9. `tests/http_engine/run.sh`: runs the JNI half of `tls/http_engine.cpp` on the host's Java VM with
+   `-Xcheck:jni`, against stand-ins for both layouts of Cronet's trust store class and with none:
+   certificates go in, garbage is skipped, and a pin method registered earlier is replaced.
 
 `ALL HOST TESTS PASSED` is the success line. CI runs this and the contract check in
 `.github/workflows/contract.yml` on every push.

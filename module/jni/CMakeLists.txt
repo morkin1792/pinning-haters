@@ -39,6 +39,7 @@ add_library(pinning_haters SHARED
     tls/boringssl_table.cpp
     tls/openssl_table.cpp
     tls/unity_il2cpp.cpp
+    tls/http_engine.cpp
     hooks/hook_manager.cpp
     hide/self_remap.cpp
     hooks/targets_java.cpp

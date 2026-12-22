@@ -109,10 +109,9 @@ the tables deliberately do not carry. See "Why the recipe system might never be 
 
 ## 4. Chromium that is not in the app's own DEX
 
-`android.net.http.HttpEngine` (Android 14 and later) and possibly the Cronet that Google Play
-Services delivers. Their verifier is on the boot class path or in another package's code, where the
-DEX patches do not reach. Needs a design (the louder tier, or a per-process view of the trusted
-roots), then a phone that has them.
+`android.net.http.HttpEngine` is done (surface `http_engine`), pending a device check. What is left is
+the Cronet that Google Play Services delivers: first a phone to see whether the DEX patches already
+reach it. If they do not, the table swap of `tls/http_engine.cpp` works on any Cronet library.
 
 ## 6. Gaps from the external review (2026-12-19)
 
@@ -123,8 +122,8 @@ the device, beyond what is already covered or listed above:
   neither the wrap nor the real chain applies. Rare on Android.
 - **libcurl and OpenSSL linked statically into one library**: curl's own pinned-public-key check calls
   the certificate getters directly; the real chain only reaches the shared-library case.
-- **Encrypted Client Hello**: the outer server name is not the real host, so the relay asks the proxy
-  for the wrong one and the real chain is fetched for the wrong one. Not seen in an app yet.
+- **Encrypted Client Hello**: dropped for Android's own TLS (Android 17). Chromium's stacks retry
+  without it, by their source. Left: a TLS stack the app ships that insists on it; none seen yet.
 - Not taken, by the one-vendor rule or because they are not certificate checks: one company's own
   TLS verifier or network stack, messaging protocols with pinned server keys instead of
   certificates (MMTLS, MTProto, Noise; entry 1 is the generic answer for those), channel binding and

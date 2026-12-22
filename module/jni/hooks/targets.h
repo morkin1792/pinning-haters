@@ -31,6 +31,7 @@ enum class SurfaceId : uint8_t {
     HOSTNAME_VERIFIER,  // opt-in group, not pinning
     BUNDLED_TLS,        // app-shipped BoringSSL/OpenSSL with exported symbols
     CRONET,             // cronet's bundled BoringSSL consumer
+    HTTP_ENGINE,        // android.net.http.HttpEngine: the system's own Cronet (Android 14+)
     FLUTTER,            // libflutter.so internal BoringSSL (pattern, balanced)
     STATIC_BORINGSSL,   // symbol-stripped BoringSSL in an app-private library (pattern, balanced)
     STATIC_OPENSSL,     // statically linked OpenSSL in an app-private library (SSL_METHOD table swap, max)

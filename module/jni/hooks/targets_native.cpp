@@ -9,6 +9,7 @@
 #include "../art/aot_fallback.h"
 #include "../dex/dex_intercept.h"
 #include "../tls/boringssl_table.h"
+#include "../tls/http_engine.h"
 #include "../tls/openssl_table.h"
 #include "../tls/tls_hooks.h"
 #include "../tls/unity_il2cpp.h"
@@ -69,6 +70,12 @@ const NativeTarget kNativeTargets[] = {
     {"libssl.so", "SSL_set_chain_and_key", "libjavacrypto.so", FN(tls::conscrypt_set_chain_and_key),
      &tls::orig_conscrypt_set_chain_and_key, GOT_IN_CONSUMER, Tier::MAX, SurfaceId::CLIENT_CERT,
      "conscrypt client certificate and key (noted; exported on request)", nullptr, nullptr, true},
+    // Android 17+: conscrypt can encrypt the server name with a key published in DNS. The proxy cannot
+    // read it, so the setting is accepted and forgotten. HttpEngine, Cronet and WebView need no row:
+    // they retry without it on their own.
+    {"libssl.so", "SSL_set1_ech_config_list", "libjavacrypto.so", FN(tls::conscrypt_set1_ech_config_list),
+     &tls::orig_conscrypt_set1_ech_config_list, GOT_IN_CONSUMER, Tier::MAX, SurfaceId::PLATFORM_TLS,
+     "conscrypt encrypted client hello config → dropped", nullptr, nullptr, true},
     // real_chain (opt-in per package): the peer chain conscrypt reads, for its TrustManager callback
     // and for SSLSession.getPeerCertificates(), is the real server's. See tls/peer_chain.cpp.
     {"libssl.so", "SSL_get0_peer_certificates", "libjavacrypto.so", FN(tls::conscrypt_get0_peer_certificates),
@@ -132,6 +139,12 @@ const NativeTarget kNativeTargets[] = {
     // its code pointer (heap data) is swapped once the runtime is up. tls/unity_il2cpp.h.
     {"libil2cpp.so", "CertificateHandler.ValidateCertificateNative", "libil2cpp.so", nullptr, nullptr, PATTERN, Tier::MAX,
      SurfaceId::UNITY_IL2CPP, "Unity C# CertificateHandler (IL2CPP MethodInfo code pointer)", &unity_il2cpp::install},
+    // HttpEngine, the Cronet inside Android: its pins arrive through one native method, whose entry in the
+    // library's JNI registration table (RELRO) is swapped before the library registers it. The trust
+    // part runs once at start-up through JNI. The file name changed with the module's versions.
+    {"libhttpengine.so", "CronetUrlRequestContext.addPkp", "libhttpengine.so|libmainlinecronet.*|libcronet.*", nullptr,
+     nullptr, PATTERN, Tier::MAX, SurfaceId::HTTP_ENGINE, "HttpEngine public key pins (JNI registration table)",
+     &http_engine::install},
 };
 const size_t kNativeTargetCount = sizeof(kNativeTargets) / sizeof(kNativeTargets[0]);
 

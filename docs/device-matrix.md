@@ -70,6 +70,7 @@ release, so the module's own releases stay the default download. The APK files a
 | `post_handshake_digest` | pinning written by hand in Java after the connection is up |
 | `static_openssl`, `dynamic_openssl` | native code over OpenSSL: built into the app's library, or shipped as shared libraries and pinned by hand |
 | `cronet_pins` | embedded Cronet with its own pins enforced |
+| `http_engine_pins` | the same through Android's own Cronet, `HttpEngine`; SKIP where Android has none (before 14) |
 | `webview` | a WebView page behind a chain the phone does not trust |
 | `client_cert`, `client_cert_keystore` | mutual TLS with a software key and with a keystore key |
 | `dart_post_handshake`, `dart_bad_cert_callback` | Flutter: pinning written in Dart, both recipes |
@@ -102,7 +103,8 @@ named app) settles.
 | `unity_il2cpp`, C# TLS in a real game | Verified with the fixture. One game with such a library is patched and keeps running, but its own C# TLS client was not seen connecting. |
 | `unity_il2cpp` on other Unity versions | Verified with Unity 6000.7 (fixture) and 2021.3 (a game). The patch relies on `MethodInfo.methodPointer` being the first field and on libunity invoking `ValidateCertificateNative` through it. The 2021.3 game was patched and kept running; whether it pins through a handler is unknown. |
 | `trust_proxy_ca` on Android 14+ (CA folder inside the Conscrypt APEX) and on KernelSU/Magisk | Verified on Android 11, APatch: the APEX folder does not exist there, and the mount and relabel ran in APatch's root domain. |
-| `android.net.http.HttpEngine` (Android 14+) | Not covered by any patch: its verifier is part of the system. Needs a design, not a test. |
+| `http_engine` (Android 14+) | The pin entry is found in the libraries of the Android 14, 15, 16 and 17 images, and the JNI part passes on a desktop Java VM against stand-ins for both class layouts. Never run on a phone. Check: `http_engine_pins`, on 17 above all, where the system loads the library before the module runs. |
+| Encrypted client hello (Android 17) | The import exists on the Android 17 image and not on 16 and earlier. Never run on a phone. |
 
 ## Results
 

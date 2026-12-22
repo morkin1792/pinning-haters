@@ -46,6 +46,7 @@ public final class MainActivity extends Activity {
                                                  Checks.okhttpRealPins(), Checks.untrustedChain(), Checks.postHandshakeDigest(),
                                                  StaticOpenSslCheck.run(), DynamicOpenSslCheck.run(),
                                                  CronetCheck.run(getApplicationContext()),
+                                                 HttpEngineCheck.run(getApplicationContext()),
                                                  ClientCertCheck.run(getApplicationContext()), ClientCertCheck.runKeystore()}) {
                     Log.i(TAG, line);
                     sb.append(line).append("\n\n");

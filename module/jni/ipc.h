@@ -42,15 +42,18 @@ enum FlagBits : uint8_t {
     FLAG_LOG_ENABLED = 1 << 1,
     FLAG_LOG_VERBOSE = 1 << 2,
     FLAG_STAT_FALLBACK = 1 << 3,
-    FLAG_SYSTEM_APP = 1 << 4,
-    FLAG_SELF_REMAP = 1 << 5,  // hide.self_remap: re-map this module's own pages anonymously after hooking  // no /data/app install dir: oat lives on a read-only partition, nothing to evict
+    FLAG_SYSTEM_APP = 1 << 4,  // no /data/app install dir: oat lives on a read-only partition, nothing to evict
+    FLAG_SELF_REMAP = 1 << 5,  // hide.self_remap: re-map this module's own pages anonymously after hooking
     FLAG_REAL_CHAIN = 1 << 6,  // packages.<pkg>.real_chain: show conscrypt the server's real certificate chain
-    FLAG_CLIENT_CERT = 1 << 7,
+    FLAG_CLIENT_CERT = 1 << 7,  // packages.<pkg>.export_client_cert: save the client certificate and key the app presents
 };
 enum Flag2Bits : uint32_t {
     // The proxy's CA joins the system CA directories this app sees (trust_proxy_ca); the app asks the
     // companion for it with MSG_PROXY_CA right after specialization and waits.
-    FLAG2_PROXY_CA = 1 << 0,  // packages.<pkg>.export_client_cert: save the client certificate and key the app presents
+    FLAG2_PROXY_CA = 1 << 0,
+    // This Android has its own Cronet (HttpEngine). A CA list follows the Decision on the socket: uint32
+    // size (at most CHAIN_MAX, 0 when no CA is known), then [uint32 der_len][der]... tls/http_engine.h.
+    FLAG2_HTTP_ENGINE = 1 << 1,
 };
 
 namespace ipc {

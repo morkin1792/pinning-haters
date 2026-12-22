@@ -10,6 +10,9 @@
 
 #include <stdint.h>
 
+#include <string>
+#include <vector>
+
 // Companion side of real_chain: fetch the certificate chain a server really presents.
 namespace ph::chain {
 // Takes ownership of the request pipe and answers ChainRequests on a detached thread until the app
@@ -23,4 +26,10 @@ void serve(int request_fd, int pid, unsigned uid, const char* package, const cha
            uint8_t flags, uint32_t flags2);
 // Does the package ship a library whose TLS trusts the system CA files directly (Unity, Go)?
 bool reads_system_ca_files(const char* package);
+// Does this Android carry its own Cronet (android.net.http.HttpEngine)?
+bool has_http_engine();
+// The interception CA as [uint32 len][DER]..., at most ipc::CHAIN_MAX bytes: the root `redirect` sends,
+// else the CAs the user installed on the phone, else empty. The app's start waits for this, so the
+// proxy's answer is remembered for a minute.
+std::vector<uint8_t> interception_cas(unsigned uid, const std::string& redirect);
 }  // namespace ph::chain

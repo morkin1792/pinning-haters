@@ -8,6 +8,7 @@
 // see <https://www.gnu.org/licenses/> for details.
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -17,6 +18,7 @@
 #include "hooks/hook_manager.h"
 #include "ipc.h"
 #include "log/log.h"
+#include "tls/http_engine.h"
 #include "tls/tls_hooks.h"
 #include "zygisk.hpp"
 
@@ -68,6 +70,13 @@ public:
             return unload();
         }
         target_ = true;
+        if ((decision_.flags2 & ph::FLAG2_HTTP_ENGINE) && !read_engine_cas(fd)) {
+            // The stream is out of step now, so the pipes below cannot be handed over either.
+            close(fd);
+            decision_.flags &= ~(ph::FLAG_REAL_CHAIN | ph::FLAG_CLIENT_CERT | ph::FLAG_LOG_ENABLED);
+            decision_.flags2 = 0;
+            return;
+        }
         // real_chain request pipe, same SELinux reasoning as the log pipe below; replies come back
         // into this process's memory (tls/peer_chain.cpp).
         // The companion receives the descriptors in a fixed order (request pipe, then log pipe), so a
@@ -127,6 +136,9 @@ public:
         // Before any app code: the CA files must already be in place when the app first reads them.
         if (decision_.flags2 & ph::FLAG2_PROXY_CA)
             ph::tls::request_proxy_ca(decision_.flags & (ph::FLAG_REAL_CHAIN | ph::FLAG_CLIENT_CERT));
+        if (decision_.flags2 & ph::FLAG2_HTTP_ENGINE) ph::http_engine::add_roots(env_, engine_cas_, engine_cas_size_);
+        free(engine_cas_);
+        engine_cas_ = nullptr;
         ph::hooks::install(decision_);
         // DLCLOSE_MODULE_LIBRARY is never set here: our replacement functions live in this library.
     }
@@ -136,10 +148,23 @@ public:
 private:
     void unload() { api_->setOption(zygisk::DLCLOSE_MODULE_LIBRARY); }
 
+    // The CA list that follows the Decision when it carries FLAG2_HTTP_ENGINE.
+    bool read_engine_cas(int fd) {
+        uint32_t size = 0;
+        if (!ph::read_all(fd, &size, sizeof(size)) || size > ph::ipc::CHAIN_MAX) return false;
+        if (!size) return true;
+        engine_cas_ = static_cast<uint8_t*>(malloc(size));
+        if (!engine_cas_ || !ph::read_all(fd, engine_cas_, size)) return false;
+        engine_cas_size_ = size;
+        return true;
+    }
+
     zygisk::Api* api_ = nullptr;
     JNIEnv* env_ = nullptr;
     int fd_ = -1;  // log channel, or -1
     int chain_request_ = -1;  // real_chain: request pipe (write end), or -1
+    uint8_t* engine_cas_ = nullptr;  // HttpEngine: the CA list until postAppSpecialize hands it to Java
+    size_t engine_cas_size_ = 0;
     void* host_pc_ = nullptr;
     bool target_ = false;
     ph::ipc::Decision decision_{};

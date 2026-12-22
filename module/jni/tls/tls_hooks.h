@@ -37,6 +37,10 @@ void real_chain_init(int request_fd, bool real_chain);
 // both to the companion.
 extern void* orig_conscrypt_set_chain_and_key;
 int conscrypt_set_chain_and_key(void* ssl, void* const* certs, size_t num_certs, void* pkey, const void* key_method);
+// Encrypted Client Hello (Android 17+): the config list the app got from DNS is dropped, so the
+// handshake carries a readable server name. An intercepting proxy has no key for it either way.
+extern void* orig_conscrypt_set1_ech_config_list;
+int conscrypt_set1_ech_config_list(void* ssl, const uint8_t* ech_config_list, size_t len);
 // trust_proxy_ca: asks the companion to put the proxy's CA into the system CA directories of this
 // process's mount namespace, and waits for it (a few seconds at most). Logs the outcome.
 // `keep_channel`: real_chain or client-certificate export still needs the request pipe afterwards.

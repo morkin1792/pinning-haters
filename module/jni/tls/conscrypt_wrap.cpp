@@ -29,6 +29,7 @@ namespace ph::tls {
 
 void* orig_conscrypt_ssl_set_custom_verify = nullptr;
 void* orig_conscrypt_ctx_set_custom_verify = nullptr;
+void* orig_conscrypt_set1_ech_config_list = nullptr;
 
 namespace {
 
@@ -66,6 +67,11 @@ void conscrypt_ctx_set_custom_verify(void* ctx, int mode, custom_verify_cb cb) {
     if (!cb) return orig(ctx, mode, cb);
     remember(cb);
     orig(ctx, mode, wrapped_verify);
+}
+
+int conscrypt_set1_ech_config_list(void*, const uint8_t*, size_t) {
+    PH_LOGD("[platform_tls] encrypted client hello config dropped; the server name stays readable");
+    return 1;
 }
 
 }  // namespace ph::tls

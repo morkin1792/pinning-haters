@@ -406,8 +406,17 @@ void companion_main(int client) {
     // system CA files rather than Android's trust manager verdict (Unity, Go).
     if (d.target && (pkg.trust_proxy_ca == 1 || (pkg.trust_proxy_ca == -1 && chain::reads_system_ca_files(req.package))))
         d.flags2 |= FLAG2_PROXY_CA;
+    std::vector<uint8_t> engine_cas;
+    if (d.target && (d.surfaces & SURFACE_BUNDLED_TLS) && chain::has_http_engine()) {
+        d.flags2 |= FLAG2_HTTP_ENGINE;
+        engine_cas = chain::interception_cas(req.uid, pkg.redirect);
+    }
 
-    const bool ok = write_all(client, &d, sizeof(d));
+    bool ok = write_all(client, &d, sizeof(d));
+    if (ok && (d.flags2 & FLAG2_HTTP_ENGINE)) {
+        const auto size = static_cast<uint32_t>(engine_cas.size());
+        ok = write_all(client, &size, sizeof(size)) && write_all(client, engine_cas.data(), size);
+    }
     if (!ok || !d.target) {
         close(client);
         return;

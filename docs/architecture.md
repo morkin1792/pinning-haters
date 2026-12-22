@@ -64,6 +64,9 @@ same `.so` built from the same tree, so there is no further versioning.
 | `data_dir[256]` (for secondary-dex oat dirs) | `flags` (relax_hostname 0x01, log_enabled 0x02, log_verbose 0x04, stat_fallback 0x08) |
 | | `api_level`, `evicted` (artifacts deleted), `build[96]` (`manufacturer/release/patch`) |
 
+When `flags2` carries `FLAG2_HTTP_ENGINE`, the interception CAs follow the decision: a `uint32` size,
+then `[uint32 length][DER]` entries (`tls/http_engine.h`).
+
 After the decision, while the socket is open, the app side sends `LogHeader{length, level}` followed
 by the text; the companion adds the timestamp.
 
@@ -87,6 +90,7 @@ by the text; the companion adds the timestamp.
 | `module/jni/dex/dex_intercept.cpp` | The `adler32` replacement: checksum, patch, return saved value. |
 | `module/jni/tls/conscrypt_wrap.cpp` | Platform TLS: wrap of conscrypt's verify callback. |
 | `module/jni/tls/bundled_tls.cpp` | App-bundled BoringSSL/OpenSSL replacements. |
+| `module/jni/tls/http_engine.cpp` | Android's own Cronet: the interception CA in its test trust store, its pin method made a no-op. |
 | `module/jni/art/aot_fallback.cpp` | `stat`/`open`/`access` replacements hiding oat artifacts. |
 | `module/jni/art/art_api.cpp` | Cached `JavaVM`, `JNIEnv` for the current thread. |
 | `module/jni/zygisk.hpp` | Zygisk API v4 header. |

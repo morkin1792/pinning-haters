@@ -57,6 +57,12 @@ for api in "${apis[@]}"; do
     else
         echo "   FAIL real_chain: libjavacrypto.so lacks JUMP_SLOTs for:$missing"; ok=0
     fi
+    # Informational: conscrypt's encrypted client hello, new in Android 17.
+    if imports "$dir/libjavacrypto.so" SSL_set1_ech_config_list; then
+        echo "   info encrypted client hello: imported, the module drops its config"
+    else
+        echo "   info encrypted client hello: not in this Android's conscrypt"
+    fi
     if imports "$dir/libdexfile.so" adler32; then
         echo "   PASS DEX interception: libdexfile.so imports adler32 via JUMP_SLOT"
     else

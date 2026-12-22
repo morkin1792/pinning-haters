@@ -13,9 +13,10 @@ cmake --build "$here/build" -j"$(nproc)"
 "$here/build/test_self_remap"
 "$here/build/test_unity_il2cpp"
 "$here/build/test_relay"
+"$here/http_engine/run.sh"
 # The call-site finder must see the Function0 overload delegate to check$okhttp.
 [ "$(python3 "$here/../tools/dex_callers.py" "$here/dex_patcher/build/classes.dex" 'CertificatePinner;->check\$okhttp' 2>/dev/null | wc -l)" = 1 ] || { echo "dex_callers.py: expected 1 call site" >&2; exit 1; }
-shopt -s nullglob; "$here/build/test_boringssl_table" "$here"/../tools/reference-libs/boringssl/*.so --absent "$here"/../tools/reference-libs/boringssl-negative/*.so; shopt -u nullglob
+shopt -s nullglob; "$here/build/test_boringssl_table" "$here"/../tools/reference-libs/boringssl/*.so --absent "$here"/../tools/reference-libs/boringssl-negative/*.so --http-engine "$here"/../tools/reference-libs/httpengine/*.so; shopt -u nullglob
 # d8 parses every instruction of every method when it reads a .dex input; a broken nop-fill or a
 # try/handler address that no longer sits on an instruction boundary fails here.
 rm -rf "$here/dex_patcher/build/redex" && mkdir -p "$here/dex_patcher/build/redex"
