@@ -13,6 +13,14 @@ All notable changes to pinning-haters are recorded here. The format follows
   going, how much data went each way and who closed it. On by default with `redirect`;
   `packages.<pkg>.relay: false` sends the traffic straight to the proxy as before. WebUI switch per
   app. Verified on Android 11 with the whole matrix and three real apps.
+- The Java patches find their classes by simple name in any package, so a copy of OkHttp, Conscrypt
+  or Cronet that a library moved into its own package is patched like the original.
+  `relax_hostname_verification` now covers every `HostnameVerifier.verify` in the app, whatever the
+  class is called. Verified on Android 11 with an app that ships a moved Cronet and OkHttp, and
+  offline over the DEX files of 83 apps.
+- `real_chain` for connections to a bare IP address: the companion fetches the certificate the real
+  server gives for that address, and the app sees that one. Verified on Android 11 with an app whose
+  own checks closed every such connection before.
 - `pin_reporting` surface: TrustKit-Android's pin-failure reporter (`BackgroundReporter.pinValidationFailed`)
   returns at once. The platform wrap overrides TrustKit's rejection but keeps its `TrustManager`
   running, so TrustKit used to POST the proxy's chain to its report URIs (TrustKit's default report endpoint by

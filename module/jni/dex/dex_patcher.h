@@ -17,8 +17,8 @@ namespace ph::dex {
 
 enum class PatchResult : uint8_t {
     OK,
-    CLASS_ABSENT,   // normal: most apps do not ship most targets
-    METHOD_ABSENT,  // class is here but this overload is not (library version difference)
+    CLASS_ABSENT,   // no class of the row's name defines a method of its name: most apps, most rows
+    METHOD_ABSENT,  // it does, but not this overload (library version difference)
     NO_CODE,        // abstract or native
     TOO_SMALL,      // insns_size < units needed (never for real methods; guarded anyway)
     NO_REGISTERS,   // registers/ins/outs too small for the template
@@ -63,11 +63,24 @@ PatchResult patch_code_item_chromium(CodeItem* code, size_t bytes_available, uin
 PatchResult patch_code_item_interceptor(CodeItem* code, size_t bytes_available, uint32_t request_method,
                                         uint32_t proceed_method);
 
-// True when the target's class is defined in this DEX (cheap: two binary searches plus a scan of
-// class_defs). Used for presence reporting even when the tier/surface blocks the patch.
-bool class_present(const View& view, const JavaTarget& target);
+// What a row found in one DEX. A row with a class matches that class in any package: tools that shade
+// a library into an SDK or rebuild it for a vendor move it to another package and keep the simple
+// class names, so `Lokhttp3/CertificatePinner;` also names `Lcom/vendor/okhttp3/CertificatePinner;`.
+// A row without one matches every class that defines the method.
+struct TargetMatch {
+    int classes = 0;  // classes with the row's name that define a method of the row's name
+    int methods = 0;  // of their methods, those with the row's signature
+    int patched = 0;
+    PatchResult result = PatchResult::CLASS_ABSENT;  // OK, or the first reason a match was not patched
+};
 
-PatchResult patch_target(const View& view, const JavaTarget& target);
+// Finds the row's methods and, with `write`, patches them. Without it nothing is touched: that is the
+// test for whether a DEX is worth making writable. Costs one binary search when the DEX has no method
+// of that name, one pass over method_ids otherwise.
+TargetMatch match_target(const View& view, const JavaTarget& target, bool write);
+inline PatchResult patch_target(const View& view, const JavaTarget& target) {
+    return match_target(view, target, true).result;
+}
 
 // Patches every method of this DEX that matches `target` (see AnchorTarget) and returns how many.
 // Methods a named row already patched no longer load the string and are not counted again.

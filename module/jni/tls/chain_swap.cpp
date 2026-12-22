@@ -8,6 +8,8 @@
 // see <https://www.gnu.org/licenses/> for details.
 #include "chain_swap.h"
 
+#include <arpa/inet.h>
+#include <ctype.h>
 #include <string.h>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -62,47 +64,73 @@ bool safe_read(const void* addr, void* out, size_t len) {
     return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(len);
 }
 
-bool leaf_dns_name(const uint8_t* der, size_t len, char* out, size_t out_size) {
+namespace {
+// Calls visit(tag, content, length) for each GeneralName of the subjectAltName, until it returns true.
+template <typename F>
+void each_alt_name(const uint8_t* der, size_t len, F&& visit) {
     // subjectAltName's OID, then (optionally `critical`) an OCTET STRING wrapping GeneralNames.
     static const uint8_t oid[] = {0x06, 0x03, 0x55, 0x1d, 0x11};
     const auto* at = static_cast<const uint8_t*>(memmem(der, len, oid, sizeof(oid)));
-    if (!at) return false;
+    if (!at) return;
     const uint8_t* p = at + sizeof(oid);
     size_t left = len - static_cast<size_t>(p - der);
     uint8_t tag;
     size_t hdr, n;
-    if (!tlv(p, left, &tag, &hdr, &n)) return false;
+    if (!tlv(p, left, &tag, &hdr, &n)) return;
     if (tag == 0x01) {  // critical BOOLEAN
         p += hdr + n;
         left -= hdr + n;
-        if (!tlv(p, left, &tag, &hdr, &n)) return false;
+        if (!tlv(p, left, &tag, &hdr, &n)) return;
     }
-    if (tag != 0x04) return false;
+    if (tag != 0x04) return;
     p += hdr;
     left = n;
-    if (!tlv(p, left, &tag, &hdr, &n) || tag != 0x30) return false;
+    if (!tlv(p, left, &tag, &hdr, &n) || tag != 0x30) return;
     p += hdr;
     left = n;
     while (left > 0 && tlv(p, left, &tag, &hdr, &n)) {
-        // [2] dNSName. A wildcard names no host (fetching the parent domain could bring back another
-        // chain), so the first exact name is taken.
-        if (tag == 0x82 && n > 0 && p[hdr] != '*') {
-            const char* name = reinterpret_cast<const char*>(p + hdr);
-            if (n == 0 || n >= out_size) return false;
-            for (size_t i = 0; i < n; i++) {
-                const char c = name[i];
-                const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' ||
-                                c == '-' || c == '_';
-                if (!ok) return false;
-            }
-            memcpy(out, name, n);
-            out[n] = 0;
-            return true;
-        }
+        if (visit(tag, p + hdr, n)) return;
         p += hdr + n;
         left -= hdr + n;
     }
-    return false;
+}
+constexpr uint8_t DNS_NAME = 0x82, IP_ADDRESS = 0x87;  // [2] dNSName, [7] iPAddress
+}  // namespace
+
+bool leaf_dns_name(const uint8_t* der, size_t len, char* out, size_t out_size) {
+    bool ok = false;
+    each_alt_name(der, len, [&](uint8_t tag, const uint8_t* name, size_t n) {
+        // A wildcard names no host (fetching the parent domain could bring back another chain), so
+        // the first exact name is taken.
+        if (tag != DNS_NAME || n == 0 || name[0] == '*') return false;
+        ok = n < out_size;
+        for (size_t i = 0; i < n && ok; i++)
+            ok = (name[i] < 0x80 && isalnum(name[i])) || name[i] == '.' || name[i] == '-' || name[i] == '_';
+        if (!ok) return true;
+        memcpy(out, name, n);
+        out[n] = 0;
+        return true;
+    });
+    return ok;
+}
+
+bool leaf_ipv4(const uint8_t* der, size_t len, char* out, size_t out_size) {
+    bool ok = false;
+    each_alt_name(der, len, [&](uint8_t tag, const uint8_t* name, size_t n) {
+        in_addr address;
+        char text[INET_ADDRSTRLEN] = {};
+        if (tag == IP_ADDRESS && n == sizeof(address)) {
+            memcpy(&address, name, n);
+        } else if (tag == DNS_NAME && n < sizeof(text)) {
+            memcpy(text, name, n);
+            if (inet_pton(AF_INET, text, &address) != 1) return false;
+        } else {
+            return false;
+        }
+        ok = inet_ntop(AF_INET, &address, out, static_cast<socklen_t>(out_size)) != nullptr;
+        return true;
+    });
+    return ok;
 }
 
 void** find_certs_slot(void* session, const void* x509_method) {

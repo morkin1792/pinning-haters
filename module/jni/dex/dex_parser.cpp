@@ -174,18 +174,15 @@ int32_t View::find_static_method_by_proto(const char* signature, const char* exc
     return -1;
 }
 
-bool View::proto_matches(uint32_t proto_idx, const char* signature) const {
+bool View::signature(uint32_t proto_idx, char* buf, size_t buf_size) const {
     if (proto_idx >= hdr->proto_ids_size) return false;
     const auto* protos = at<ProtoId>(hdr->proto_ids_off, hdr->proto_ids_size);
     if (!protos) return false;
     const ProtoId& proto = protos[proto_idx];
-    // Rebuild "(params)return" from the proto and compare. 512 bytes covers any realistic method;
-    // a longer one simply does not match.
-    char buf[512];
     size_t n = 0;
     auto append = [&](const char* s) {
         size_t len = strlen(s);
-        if (n + len >= sizeof(buf)) return false;
+        if (n + len >= buf_size) return false;
         memcpy(buf + n, s, len);
         n += len;
         return true;
@@ -203,7 +200,12 @@ bool View::proto_matches(uint32_t proto_idx, const char* signature) const {
     const char* ret = type_descriptor(proto.return_type_idx);
     if (!append(")") || !ret || !append(ret)) return false;
     buf[n] = 0;
-    return strcmp(buf, signature) == 0;
+    return true;
+}
+
+bool View::proto_matches(uint32_t proto_idx, const char* signature) const {
+    char buf[SIGNATURE_MAX];
+    return this->signature(proto_idx, buf, sizeof(buf)) && strcmp(buf, signature) == 0;
 }
 
 }  // namespace ph::dex

@@ -323,7 +323,7 @@ the companion at an app launch has not been exercised yet.
 Both notes describe the rule without the relay. Since 2026-12-22 the listener needs no transparent
 mode, and the companion's own port-80 rule has run (next section).
 
-### The relay (2026-12-22, same device)
+### The relay, name-independent rows and bare addresses (2026-12-22, same device)
 
 The whole matrix (`tools/device_matrix.py`, 22 checks in 4 configurations) through the relay: every
 cell as expected, the same table as without it (`docs/device-matrix.md`).
@@ -334,6 +334,12 @@ cell as expected, the same table as without it (`docs/device-matrix.md`).
 | plain HTTP on port 80, sent by hand under the test app's uid | the companion's port-80 rule is hit twice; Burp answers both, asked for `example.com:80` when the request has a `Host` header and for the address when it has none |
 | the WebUI's relay switch | shows, saves and loads; the next launch logs `redirect=<ip:port>` when off and `redirect=<ip:port>(relay)` when on |
 | an app that resolves names itself | reaches hosts the phone's resolver does not know; the relay takes the name from the TLS server name |
+| an app that dials four bare IP addresses over TLS, `real_chain` off | 16 of 16 connections closed by the app after the handshake, no request sent |
+| the same app, `real_chain` on | the requests go out and are answered 200: the app sees the certificate of the address |
+| the same app, `real_chain` off, `relax_hostname_verification` on | the requests go out and are answered 200: the app's own verifiers no longer refuse |
+| the same app, both on | the requests go out and are answered 200 |
+| an app with Cronet and OkHttp moved to other packages | `cronet_pins applied=2/2`, `okhttp_pinner applied=3/4` and `2/3`; its traffic flows. Which requests used the moved Cronet was not separated |
+| the DEX files of 83 apps, offline | no crash, every matched method patched; 56 apps have a `HostnameVerifier.verify`, 26 of them only reached since the class name stopped mattering |
 
 Not covered: KernelSU and Magisk as hosts, Android 17, an intercepting proxy other than Burp.
 

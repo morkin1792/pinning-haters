@@ -22,10 +22,9 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
 - **Protocols that are not HTTP.** MQTT or XMPP over TLS on a redirected port reaches the proxy with
   its real destination, but a proxy that only speaks HTTP cannot carry it. That feature of the app
   stops working while the redirect is on, unless the proxy passes unknown protocols through.
-- **Connections to a bare address.** The relay sends them to the right place, but `real_chain` has no
-  host name to fetch for and the proxy's certificate cannot name that address, so the app's own host
-  name check may close the connection although the trust check passed. With `"relay": false` a proxy
-  usually cannot route them either.
+- **Connections to a bare address.** The relay sends them to the right place and `real_chain` shows
+  the app the real certificate for that address. With `"relay": false` a proxy usually cannot route
+  them, because the connection names no server.
 
 ## What `real_chain` changes outside the app
 
@@ -42,8 +41,8 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
 
 - **`android.net.http.HttpEngine`** (Android 14 and later) is Cronet as part of the system. Its
   Java verifier and its pin API are on the boot class path, where no DEX patch reaches. Not covered.
-- **Cronet delivered by Google Play Services** is patched only if that copy keeps Cronet's class
-  names; unverified.
+- **Cronet delivered by Google Play Services** is patched if that copy keeps the simple names of
+  Cronet's classes; the package may differ. Unverified.
 
 ## Never reachable (permanent)
 
@@ -140,7 +139,7 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   copy is a dexpreopted system library and is not reached by the DEX path.
 - **`relax_hostname_verification` does not reach `HttpsURLConnection`'s default verifier.** That
   verifier is the platform's internal OkHttp copy (`com.android.okhttp`), bootclasspath, so it is
-  not patchable; only app-bundled `okhttp3` and Apache verifiers are. Observed on the HTTP Toolkit
+  not patchable; a verifier in the app's own code is, whatever its name. Observed on the HTTP Toolkit
   demo (2026-10-25): with an untrusted proxy certificate for the *wrong* name, its
   `HttpsURLConnection` request stayed red at `max` with the switch on, while the Flutter request,
   whose hostname check sits inside `X509_verify_cert`, passed. Give the proxy a certificate whose

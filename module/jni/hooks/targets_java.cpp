@@ -14,16 +14,18 @@
 // into the boot image before this module exists, and interface methods have no bytecode. Before
 // adding an entry, check which side of the handshake it runs on. Rows are for libraries that many
 // apps ship; a single vendor's SDK does not get one (real_chain covers what reads the session's
-// chain). The one exception to the handshake rule is a library
-// that turns the TrustManager's rejection into an outbound signal (PIN_REPORTING below): the wrap
-// overrides the verdict but, by design, not that side effect.
+// chain). A row's class is matched in any package, so a copy that was moved on the way into an SDK, or
+// that has the library's older package name, needs no second row. The one exception to the handshake
+// rule is a library that turns the TrustManager's rejection into an outbound signal (PIN_REPORTING
+// below): the wrap overrides the verdict but, by design, not that side effect.
 namespace ph {
 
 using enum ReplacementKind;
 
 const JavaTarget kJavaTargets[] = {
     // OkHttp CertificatePinner: RealConnection calls it after connectTls() succeeded, reading
-    // handshake.peerCertificates. The conscrypt wrap has already said "ok" by then.
+    // handshake.peerCertificates. The conscrypt wrap has already said "ok" by then. The two `check`
+    // forms of 3.x are also those of OkHttp 2.x, still inside old SDKs as com.squareup.okhttp.
     {"Lokhttp3/CertificatePinner;", "check", "(Ljava/lang/String;Ljava/util/List;)V", RETURN_VOID, Tier::MAX,
      SurfaceId::OKHTTP_PINNER, "okhttp3.CertificatePinner.check(String, List) 3.x-5.x"},
     {"Lokhttp3/CertificatePinner;", "check", "(Ljava/lang/String;[Ljava/security/cert/Certificate;)V", RETURN_VOID,
@@ -32,13 +34,6 @@ const JavaTarget kJavaTargets[] = {
      RETURN_VOID, Tier::MAX, SurfaceId::OKHTTP_PINNER, "okhttp3.CertificatePinner.check$okhttp(String, Function0) 4.x-5.x"},
     {"Lokhttp3/CertificatePinner;", "check", "(Ljava/lang/String;Lkotlin/jvm/functions/Function0;)V", RETURN_VOID,
      Tier::MAX, SurfaceId::OKHTTP_PINNER, "okhttp3.CertificatePinner.check(String, Function0) 4.0-4.2"},
-
-    // OkHttp 2.x (com.squareup.okhttp), still inside old SDKs: the same post-handshake pinner under
-    // its earlier package name.
-    {"Lcom/squareup/okhttp/CertificatePinner;", "check", "(Ljava/lang/String;Ljava/util/List;)V", RETURN_VOID, Tier::MAX,
-     SurfaceId::OKHTTP_PINNER, "com.squareup.okhttp.CertificatePinner.check(String, List) 2.x"},
-    {"Lcom/squareup/okhttp/CertificatePinner;", "check", "(Ljava/lang/String;[Ljava/security/cert/Certificate;)V",
-     RETURN_VOID, Tier::MAX, SurfaceId::OKHTTP_PINNER, "com.squareup.okhttp.CertificatePinner.check(String, Certificate...) 2.x"},
 
     // Conscrypt bundled by the app (org.conscrypt:conscrypt-android, used by OkHttp's ConscryptPlatform
     // and gRPC) and the copy Google Play services may install through ProviderInstaller
@@ -53,11 +48,9 @@ const JavaTarget kJavaTargets[] = {
      "bundled Conscrypt " what ".verifyCertificateChain"}
     CONSCRYPT_ROW("Lorg/conscrypt/ConscryptEngine;", "ConscryptEngine"),
     CONSCRYPT_ROW("Lorg/conscrypt/ConscryptFileDescriptorSocket;", "ConscryptFileDescriptorSocket"),
-    CONSCRYPT_ROW("Lcom/google/android/gms/org/conscrypt/ConscryptEngine;", "(GmsCore) ConscryptEngine"),
-    CONSCRYPT_ROW("Lcom/google/android/gms/org/conscrypt/ConscryptFileDescriptorSocket;", "(GmsCore) ConscryptFileDescriptorSocket"),
 #undef CONSCRYPT_ROW
 
-    // Certificate Transparency (appmattus, formerly babylon) runs after the handshake on the
+    // Certificate Transparency (com.appmattus, com.babylon before 2.0) runs after the handshake on the
     // negotiated chain, as an OkHttp interceptor, a HostnameVerifier wrapper or a TrustManager
     // wrapper. All three consult enabledForCertificateTransparency(host) first; answering false
     // disables CT for every host without touching the delegate hostname check, which is why the
@@ -65,16 +58,10 @@ const JavaTarget kJavaTargets[] = {
     // fallback for builds where that private method was renamed by R8.
     {"Lcom/appmattus/certificatetransparency/internal/verifier/CertificateTransparencyBase;",
      "enabledForCertificateTransparency", "(Ljava/lang/String;)Z", RETURN_FALSE, Tier::MAX, SurfaceId::CERT_TRANSPARENCY,
-     "appmattus CertificateTransparencyBase.enabledForCertificateTransparency (2.x)"},
+     "certificatetransparency CertificateTransparencyBase.enabledForCertificateTransparency"},
     {"Lcom/appmattus/certificatetransparency/internal/verifier/CertificateTransparencyInterceptor;", "intercept",
      "(Lokhttp3/Interceptor$Chain;)Lokhttp3/Response;", INTERCEPTOR_PROCEED, Tier::MAX, SurfaceId::CERT_TRANSPARENCY,
-     "appmattus certificatetransparency OkHttp interceptor (2.x)"},
-    {"Lcom/babylon/certificatetransparency/internal/verifier/CertificateTransparencyBase;",
-     "enabledForCertificateTransparency", "(Ljava/lang/String;)Z", RETURN_FALSE, Tier::MAX, SurfaceId::CERT_TRANSPARENCY,
-     "babylon CertificateTransparencyBase.enabledForCertificateTransparency (1.x)"},
-    {"Lcom/babylon/certificatetransparency/internal/verifier/CertificateTransparencyInterceptor;", "intercept",
-     "(Lokhttp3/Interceptor$Chain;)Lokhttp3/Response;", INTERCEPTOR_PROCEED, Tier::MAX, SurfaceId::CERT_TRANSPARENCY,
-     "babylon certificatetransparency OkHttp interceptor (1.x)"},
+     "certificatetransparency OkHttp interceptor"},
 
     // Chromium (WebView, Cronet, HTTP/3) verifies chains in Java, in the provider's own DEX: native
     // CertVerifyProcAndroid calls the @CalledByNative AndroidNetworkLibrary.verifyServerCertificates,
@@ -131,15 +118,12 @@ const JavaTarget kJavaTargets[] = {
      SurfaceId::DART_PINNING, "Flutter ssl_pinning_plugin: Android-side fingerprint check"},
 
     // Hostname verification is not pinning. Opt-in via relax_hostname_verification; see §1.10.
-    {"Lokhttp3/internal/tls/OkHostnameVerifier;", "verify", "(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z",
-     RETURN_TRUE, Tier::MAX, SurfaceId::HOSTNAME_VERIFIER, "okhttp3 OkHostnameVerifier.verify(String, SSLSession)"},
+    // javax.net.ssl.HostnameVerifier is a platform interface, so every implementation keeps this name
+    // and signature however hard the app is minified: OkHttp's (all versions), Apache's, the app's own.
+    {nullptr, "verify", "(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z", RETURN_TRUE, Tier::MAX,
+     SurfaceId::HOSTNAME_VERIFIER, "HostnameVerifier.verify(String, SSLSession), any class"},
     {"Lokhttp3/internal/tls/OkHostnameVerifier;", "verify", "(Ljava/lang/String;Ljava/security/cert/X509Certificate;)Z",
-     RETURN_TRUE, Tier::MAX, SurfaceId::HOSTNAME_VERIFIER, "okhttp3 OkHostnameVerifier.verify(String, X509Certificate)"},
-    {"Lcom/squareup/okhttp/internal/tls/OkHostnameVerifier;", "verify", "(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z",
-     RETURN_TRUE, Tier::MAX, SurfaceId::HOSTNAME_VERIFIER, "com.squareup.okhttp OkHostnameVerifier.verify(String, SSLSession) 2.x"},
-    {"Lcom/squareup/okhttp/internal/tls/OkHostnameVerifier;", "verify",
-     "(Ljava/lang/String;Ljava/security/cert/X509Certificate;)Z", RETURN_TRUE, Tier::MAX, SurfaceId::HOSTNAME_VERIFIER,
-     "com.squareup.okhttp OkHostnameVerifier.verify(String, X509Certificate) 2.x"},
+     RETURN_TRUE, Tier::MAX, SurfaceId::HOSTNAME_VERIFIER, "OkHttp OkHostnameVerifier.verify(String, X509Certificate)"},
     // Apache HttpClient as bundled by the app. The platform copy (org.apache.http.legacy) is a
     // dexpreopted system library and is not reached by the DEX path.
     {"Lorg/apache/http/conn/ssl/AbstractVerifier;", "verify", "(Ljava/lang/String;Ljavax/net/ssl/SSLSocket;)V",
@@ -149,8 +133,6 @@ const JavaTarget kJavaTargets[] = {
     {"Lorg/apache/http/conn/ssl/AbstractVerifier;", "verify",
      "(Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;Z)V", RETURN_VOID, Tier::MAX,
      SurfaceId::HOSTNAME_VERIFIER, "apache AbstractVerifier.verify(String, String[], String[], boolean)"},
-    {"Lorg/apache/http/conn/ssl/AbstractVerifier;", "verify", "(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z",
-     RETURN_TRUE, Tier::MAX, SurfaceId::HOSTNAME_VERIFIER, "apache AbstractVerifier.verify(String, SSLSession)"},
 };
 const size_t kJavaTargetCount = sizeof(kJavaTargets) / sizeof(kJavaTargets[0]);
 

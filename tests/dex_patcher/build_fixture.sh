@@ -17,7 +17,13 @@ d8() {
     fi
 }
 
-find "$here/fixture" -name '*.java' -print0 | xargs -0 javac --release 11 -g -d "$out/classes"
+# The Chromium classes a second time under another package, as vendors that rebuild Cronet ship them.
+mkdir -p "$out/relocated"
+find "$here/fixture/org/chromium" -name '*.java' | while read -r src; do
+    sed 's/org\.chromium\./com.vendor.chromium./g' "$src" > "$out/relocated/$(basename "$src")"
+done
+
+find "$here/fixture" "$out/relocated" -name '*.java' -print0 | xargs -0 javac --release 11 -g -d "$out/classes"
 mapfile -d '' classes < <(find "$out/classes" -name '*.class' -print0)
 d8 --min-api 30 --output "$out" "${classes[@]}"
 ls -la "$out/classes.dex"

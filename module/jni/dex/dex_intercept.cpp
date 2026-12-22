@@ -162,11 +162,11 @@ int patch_dex(const uint8_t* dex, size_t size) {
         return 0;
     }
 
-    // Nothing is touched unless a target class is here: most DEX in a process (and every buffer a
+    // Nothing is touched unless a target method is here: most DEX in a process (and every buffer a
     // packer hands ART) has none, and their pages keep exactly the protection they had.
     bool patchable = false;
     for (size_t i = 0; i < kJavaTargetCount && !patchable; i++)
-        patchable = dex::class_present(v, kJavaTargets[i]) && !hooks::java_target_blocked(kJavaTargets[i]);
+        patchable = !hooks::java_target_blocked(kJavaTargets[i]) && dex::match_target(v, kJavaTargets[i], false).methods > 0;
     // ...or a string an anchor keys on: a minified library has no named class left to find.
     for (size_t i = 0; i < kAnchorTargetCount && !patchable; i++)
         patchable = dex::anchor_present(v, kAnchorTargets[i]) &&
@@ -199,24 +199,24 @@ int patch_dex(const uint8_t* dex, size_t size) {
     for (size_t i = 0; i < kJavaTargetCount; i++) {
         const JavaTarget& t = kJavaTargets[i];
         const int s = static_cast<int>(t.surface);
-        if (!dex::class_present(v, t)) continue;
-        present[s]++;
-        if (const char* why = hooks::java_target_blocked(t)) {
-            blocked[s]++;
+        const char* why = hooks::java_target_blocked(t);
+        // `patchable` is also false when the mapping was refused above; that was reported there.
+        const dex::TargetMatch m = dex::match_target(v, t, patchable && !why);
+        if (m.classes == 0) continue;
+        const int found = m.methods > 0 ? m.methods : 1;  // an overload this library version lacks counts once
+        present[s] += found;
+        if (why) {
+            blocked[s] += found;
             PH_LOGD("[java_dex] %s present but not patched: %s", t.label, why);
             continue;
         }
-        if (!patchable) continue;  // mapping refused above; reported there
-        const dex::PatchResult r = dex::patch_target(v, t);
-        if (r == dex::PatchResult::OK) {
-            applied[s]++;
-            total++;
-            PH_LOGD("[java_dex] patched %s", t.label);
-        } else if (r == dex::PatchResult::METHOD_ABSENT) {
+        applied[s] += m.patched;
+        total += m.patched;
+        if (m.patched > 0) PH_LOGD("[java_dex] patched %d method(s): %s", m.patched, t.label);
+        if (m.result == dex::PatchResult::METHOD_ABSENT)
             PH_LOGD("[java_dex] %s: class present, overload absent", t.label);
-        } else {
-            PH_LOGW("[java_dex] %s: %s", t.label, dex::patch_result_name(r));
-        }
+        else if (m.result != dex::PatchResult::OK)
+            PH_LOGW("[java_dex] %s: %s", t.label, dex::patch_result_name(m.result));
     }
     // Named rows first; what they patched no longer loads the anchor string, so the anchors only ever
     // add the methods whose names minification took.

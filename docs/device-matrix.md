@@ -88,9 +88,10 @@ named app) settles.
 | `real_chain` on Android 12 to 16 | The import it hooks exists on the API 31, 33, 34, 35 and 36 reference images (`tools/check_elf_contracts.sh`). Behaviour unverified. |
 | `real_chain`, the redirect and the client-certificate export on KernelSU and Magisk | The companion writes into the app's memory and runs `iptables`; whether those root managers' SELinux domains allow both is unverified. |
 | Static BoringSSL real chain on other engines | Verified on Flutter 3.50.3 and one older engine. The session layout is discovered at run time and refused when it does not match. |
-| Cronet from Google Play Services | The patches name Cronet's own classes; whether Play Services' copy keeps those names is unverified (the module was not present on the test phone). |
+| Cronet from Google Play Services | The patches find Cronet's classes by simple name in any package; whether Play Services' copy keeps those names is unverified (the module was not present on the test phone). |
 | The relay on Android 17 | Android 17 asks for a [permission before an app reaches the local network](https://developer.android.com/privacy-and-security/local-network-permission). The redirected app dials the real server and the firewall sends it to a loopback address, so the check should not see a local one, but nobody has run it. `"relay": false` is the way round. |
 | The relay on KernelSU and Magisk | The companion must be allowed to listen on a loopback address and to connect out in that root manager's SELinux domain. When it cannot listen, the launch log says `(no relay)` and the traffic goes straight to the proxy as before. |
+| A relocated OkHttp with a certificate transparency interceptor | The interceptor patch needs OkHttp's own `Interceptor.Chain` name; with a relocated one it reports `no_callee`. The other half of that surface does not depend on it. |
 | OkHttp 2 rows | Patch correctly in the fixture; no real app with them was at hand. |
 | .NET (MAUI, Xamarin) | Expected to work through Android's TLS; no fixture. |
 | Client certificate through a proxy that requests one | Only the direct capture was exercised. |

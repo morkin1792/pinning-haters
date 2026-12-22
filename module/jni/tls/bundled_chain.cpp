@@ -7,6 +7,7 @@
 // License, or (at your option) any later version. This program is distributed WITHOUT ANY WARRANTY;
 // see <https://www.gnu.org/licenses/> for details.
 #include <dlfcn.h>
+#include <arpa/inet.h>
 #include <pthread.h>
 
 #include <map>
@@ -16,6 +17,7 @@
 
 #include "../got/got_hook.h"
 #include "../log/log.h"
+#include "chain_swap.h"
 #include "peer_chain.h"
 #include "tls_hooks.h"
 
@@ -44,9 +46,11 @@ struct Provider {
     const char* (*get_servername)(const void* ssl, int type);
     int (*get_fd)(const void* ssl);
     void* (*d2i_x509)(void** out, const uint8_t** in, long len);
+    int (*i2d_x509)(const void* x509, uint8_t** out);
     void (*x509_free)(void* x509);
     void* (*sk_new_null)();
     size_t (*sk_push)(void* sk, void* p);  // int in OpenSSL, size_t in BoringSSL; the result is not used
+    void* (*sk_value)(const void* sk, size_t i);
 };
 struct Objects {
     void* leaf;   // X509*, borrowed by callers of the get0 getter
@@ -89,6 +93,8 @@ const Provider* provider_for(void* getter) {
     export_of(crypto, "X509_free", nullptr, &p->x509_free);
     export_of(crypto, "OPENSSL_sk_new_null", "sk_new_null", &p->sk_new_null);
     export_of(crypto, "OPENSSL_sk_push", "sk_push", &p->sk_push);
+    export_of(crypto, "OPENSSL_sk_value", "sk_value", &p->sk_value);
+    export_of(crypto, "i2d_X509", nullptr, &p->i2d_x509);
     decltype(p->d2i_x509) d2i;
     export_of(crypto, "d2i_X509", nullptr, &d2i);
     if (p->get_servername && p->x509_free && p->sk_new_null && p->sk_push) p->d2i_x509 = d2i;
@@ -101,14 +107,30 @@ void* parse(const Provider& p, const std::string& der) {
     return p.d2i_x509(nullptr, &in, static_cast<long>(der.size()));
 }
 
+// An address the served leaf covers, when it covers one (chain_swap.h, leaf_ipv4).
+bool address_of(const Provider& p, const void* leaf, char* out, size_t out_size) {
+    const int len = leaf && p.i2d_x509 ? p.i2d_x509(leaf, nullptr) : 0;
+    if (len <= 0) return false;
+    std::vector<uint8_t> der(static_cast<size_t>(len));
+    uint8_t* end = der.data();
+    return p.i2d_x509(leaf, &end) == len && chain_swap::leaf_ipv4(der.data(), der.size(), out, out_size);
+}
+
 // The provider and the real chain for this connection, or false: hand back what libssl served.
-bool resolve(void* getter, const void* ssl, const Provider** provider, const RealChain** chain) {
+// `served` is the leaf, or with `stack` the chain.
+bool resolve(void* getter, const void* ssl, const void* served, bool stack, const Provider** provider,
+             const RealChain** chain) {
     pthread_mutex_lock(&g_lock);
     const Provider* p = provider_for(getter);
     pthread_mutex_unlock(&g_lock);
     if (!p) return false;
     const char* host = p->get_servername(ssl, TLSEXT_NAMETYPE_host_name);
-    if (!host) return false;
+    char address[INET_ADDRSTRLEN];
+    if (!host) {
+        const void* leaf = !stack ? served : p->sk_value ? p->sk_value(served, 0) : nullptr;
+        if (!address_of(*p, leaf, address, sizeof(address))) return false;
+        host = address;
+    }
     const RealChain* c = real_chain_for(host, peer_port_of_fd(p->get_fd ? p->get_fd(ssl) : -1));
     if (!c) return false;
     *provider = p;
@@ -139,7 +161,7 @@ void* owned_leaf(void* orig, const void* ssl) {
     void* served = reinterpret_cast<Getter>(orig)(ssl);
     const Provider* p;
     const RealChain* chain;
-    if (!served || !resolve(orig, ssl, &p, &chain)) return served;
+    if (!served || !resolve(orig, ssl, served, false, &p, &chain)) return served;
     void* real = parse(*p, chain->ders[0]);
     if (!real) return served;
     p->x509_free(served);
@@ -152,7 +174,7 @@ void* borrowed(void* orig, const void* ssl, bool stack) {
     void* served = reinterpret_cast<Getter>(orig)(ssl);
     const Provider* p;
     const RealChain* chain;
-    if (!served || !resolve(orig, ssl, &p, &chain)) return served;
+    if (!served || !resolve(orig, ssl, served, stack, &p, &chain)) return served;
     const Objects o = objects_for(p, chain);
     void* real = stack ? o.stack : o.leaf;
     return real ? real : served;

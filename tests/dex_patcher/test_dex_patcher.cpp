@@ -77,19 +77,27 @@ int main(int argc, char** argv) {
 
     // 1. The production table against the fixture: every OkHttp overload patches; hostname
     //    targets patch (the gate is the hook manager's job, not the patcher's); Apache is absent.
-    int okhttp_ok = 0, hostname_ok = 0, absent = 0, reporter_ok = 0, cronet_ok = 0;
+    //    Looking without writing finds the same methods and changes nothing.
+    int okhttp_ok = 0, hostname_ok = 0, absent = 0, reporter_ok = 0, cronet_ok = 0, chromium_ok = 0;
     for (size_t i = 0; i < kJavaTargetCount; i++) {
         const JavaTarget& t = kJavaTargets[i];
-        const bool present = class_present(v, t);
-        const PatchResult r = patch_target(v, t);
+        const std::vector<uint8_t> before = patched;
+        const TargetMatch look = match_target(v, t, false);
+        CHECK(look.patched == 0 && patched == before);
+        const TargetMatch m = match_target(v, t, true);
+        CHECK(m.classes == look.classes && m.methods == look.methods && m.result == look.result);
+        CHECK(m.patched == m.methods);
+        CHECK((patched != before) == (m.patched > 0));
+        const bool present = m.classes > 0;
+        const PatchResult r = m.result;
         if (t.surface == SurfaceId::OKHTTP_PINNER) {
             CHECK(present);
             CHECK(r == PatchResult::OK);
-            okhttp_ok++;
-        } else if (strstr(t.class_descriptor, "okhttp3/internal/tls")) {
+            okhttp_ok += m.patched;
+        } else if (!t.class_descriptor || strstr(t.class_descriptor, "okhttp3/internal/tls")) {
             CHECK(present);
             CHECK(r == PatchResult::OK);
-            hostname_ok++;
+            hostname_ok += m.patched;
         } else if (t.surface == SurfaceId::CERT_TRANSPARENCY) {
             CHECK(present == (strstr(t.class_descriptor, "appmattus") != nullptr));
             CHECK(r == (present ? PatchResult::OK : PatchResult::CLASS_ABSENT));
@@ -101,7 +109,7 @@ int main(int argc, char** argv) {
         } else if (t.surface == SurfaceId::CRONET_PINS) {
             CHECK(present);
             CHECK(r == PatchResult::OK);
-            cronet_ok++;
+            cronet_ok += m.patched;
         } else if (t.surface == SurfaceId::PIN_REPORTING) {
             CHECK(present);
             CHECK(r == PatchResult::OK);
@@ -110,7 +118,8 @@ int main(int argc, char** argv) {
             CHECK(present);
             CHECK(r == PatchResult::OK);
         } else if (t.surface == SurfaceId::CHROMIUM) {
-            CHECK(present);  // both rows name AndroidNetworkLibrary
+            CHECK(m.classes == 2);  // both rows name AndroidNetworkLibrary; it is there under two packages
+            chromium_ok += m.patched;
             // the 3-argument overload is absent from the fixture: class present, method absent
             CHECK(r == (strstr(t.method_signature, "[B[B)") ? PatchResult::OK : PatchResult::METHOD_ABSENT));
         } else {
@@ -120,9 +129,9 @@ int main(int argc, char** argv) {
         }
     }
     CHECK(okhttp_ok == 6);  // four okhttp3 overloads, two com.squareup.okhttp
-    CHECK(hostname_ok == 2);
-    CHECK(absent == 6);  // Apache (4), OkHttp 2 hostname verifier (2): not in the fixture
-    CHECK(cronet_ok == 2);
+    CHECK(hostname_ok == 4);  // OkHostnameVerifier's two overloads, a.c and its nested lambda-like class
+    CHECK(absent == 3);  // Apache: not in the fixture
+    CHECK(cronet_ok == 4 && chromium_ok == 2);  // org.chromium and its copy in com.vendor.chromium
     CHECK(reporter_ok == 1);
 
     // 1b. The interceptor pass-through: bytes are the 11-unit template with the DEX's own method ids
@@ -134,7 +143,6 @@ int main(int argc, char** argv) {
                 strstr(kJavaTargets[i].class_descriptor, "appmattus"))
                 ct = &kJavaTargets[i];
         CHECK(ct != nullptr);
-        CHECK(class_present(v, *ct));
         View vo0;
         CHECK(open(original.data(), original.size(), &vo0));
         const CodeItem* before = find_code(vo0, *ct);
@@ -169,7 +177,6 @@ int main(int argc, char** argv) {
             if (kJavaTargets[i].replacement == ReplacementKind::CHROMIUM_TRUST_LEAF && strstr(kJavaTargets[i].method_signature, "[B[B)"))
                 cr = &kJavaTargets[i];
         CHECK(cr != nullptr);
-        CHECK(class_present(v, *cr));
         View vo0;
         CHECK(open(original.data(), original.size(), &vo0));
         const CodeItem* before = find_code(vo0, *cr);
@@ -220,7 +227,44 @@ int main(int argc, char** argv) {
         CHECK(patch_code_item_chromium(ci, sizeof(raw), 7, 9, true) == PatchResult::NO_REGISTERS);
     }
 
-    // 1d. RETURN_NEW_INSTANCE on a test-only target: `return new AndroidCertVerifyResult(0)`.
+    // 1d. Matching without the package or the class name. Everything below ran in section 1.
+    {
+        const auto units = [&](const View& view, const char* cls, const char* name, const char* sig) {
+            const JavaTarget t{cls, name, sig, ReplacementKind::RETURN_TRUE, Tier::MAX, SurfaceId::OKHTTP_PINNER, "test"};
+            const CodeItem* code = find_code(view, t);
+            return std::vector<uint16_t>(insns_of(code), insns_of(code) + code->insns_size);
+        };
+        View vo0;
+        CHECK(open(original.data(), original.size(), &vo0));
+        const char* session = "(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z";
+        // A minified HostnameVerifier is found by the platform's method alone.
+        CHECK(units(v, "La/c;", "verify", session)[0] == CONST4_V0_1_UNIT);
+        CHECK(units(v, "La/c$a;", "verify", session)[0] == CONST4_V0_1_UNIT);
+        // Same name, other shape: left alone. So is a class that only inherits the method.
+        const char* strings = "(Ljava/lang/String;Ljava/lang/String;)Z";
+        CHECK(units(v, "La/c;", "verify", strings) == units(vo0, "La/c;", "verify", strings));
+
+        // The relocated verifier calls the inner verifier and the test root of its own package.
+        const char* sig = "([[BLjava/lang/String;Ljava/lang/String;[B[B)Lcom/vendor/chromium/net/AndroidCertVerifyResult;";
+        const char* cls = "Lcom/vendor/chromium/net/AndroidNetworkLibrary;";
+        const int32_t add_root = v.find_method(cls, "addTestRootCertificate", "([B)V");
+        const int32_t inner = v.find_method("Lcom/vendor/chromium/net/X509Util;", "verifyServerCertificates", sig);
+        CHECK(add_root >= 0 && inner >= 0);
+        const std::vector<uint16_t> code = units(v, cls, "verifyServerCertificates", sig);
+        CHECK(code[4] == static_cast<uint16_t>(add_root) && code[7] == static_cast<uint16_t>(inner));
+        // The inner verifier has the target's method name and shape, but it is another class.
+        const char* x509 = "Lcom/vendor/chromium/net/X509Util;";
+        CHECK(units(v, x509, "verifyServerCertificates", sig) == units(vo0, x509, "verifyServerCertificates", sig));
+        // Only a package may differ: not the simple name, and not a platform type.
+        const JavaTarget other_name{"Lorg/chromium/net/NetworkLibrary;", "verifyServerCertificates", sig,
+                                    ReplacementKind::RETURN_VOID, Tier::MAX, SurfaceId::CHROMIUM, "test"};
+        CHECK(match_target(v, other_name, false).classes == 0);
+        const JavaTarget other_list{"Lokhttp3/CertificatePinner;", "check", "(Ljava/lang/String;Ljava/other/List;)V",
+                                    ReplacementKind::RETURN_VOID, Tier::MAX, SurfaceId::OKHTTP_PINNER, "test"};
+        CHECK(match_target(v, other_list, false).result == PatchResult::METHOD_ABSENT);
+    }
+
+    // 1e. RETURN_NEW_INSTANCE on a test-only target: `return new AndroidCertVerifyResult(0)`.
     {
         const JavaTarget t{"Lorg/chromium/net/X509Util;", "verifyServerCertificates",
                            "([[BLjava/lang/String;Ljava/lang/String;[B[B)Lorg/chromium/net/AndroidCertVerifyResult;",
@@ -246,7 +290,7 @@ int main(int argc, char** argv) {
         CHECK(patch_target(v, bad) == PatchResult::NO_CALLEE);
     }
 
-    // 1e. String anchors. The named rows above already patched every okhttp pinner in the fixture,
+    // 1f. String anchors. The named rows above already patched every okhttp pinner in the fixture,
     //     so the anchor finds exactly the minified stand-in a.b.a(String, List) and leaves the two
     //     decoys that carry the same string in other shapes (a value-returning method, a void one
     //     whose first parameter is an int).
@@ -287,7 +331,7 @@ int main(int argc, char** argv) {
     CHECK(open(original.data(), original.size(), &vo));
     for (size_t i = 0; i < kJavaTargetCount; i++) {
         const JavaTarget& t = kJavaTargets[i];
-        if (!class_present(v, t) || t.replacement == ReplacementKind::INTERCEPTOR_PROCEED ||
+        if (!t.class_descriptor || match_target(v, t, false).methods == 0 || t.replacement == ReplacementKind::INTERCEPTOR_PROCEED ||
             t.replacement == ReplacementKind::RETURN_NEW_INSTANCE || t.replacement == ReplacementKind::CHROMIUM_TRUST_LEAF)
             continue;
         const CodeItem* before = find_code(vo, t);
@@ -342,11 +386,10 @@ int main(int argc, char** argv) {
     CHECK(patch_target(v, wrong_sig) == PatchResult::METHOD_ABSENT);
     const JavaTarget wrong_name{"Lfixture/Extra;", "nope", "(I)Z", ReplacementKind::RETURN_FALSE, Tier::MAX,
                                 SurfaceId::OKHTTP_PINNER, "test"};
-    CHECK(patch_target(v, wrong_name) == PatchResult::METHOD_ABSENT);
+    CHECK(patch_target(v, wrong_name) == PatchResult::CLASS_ABSENT);  // nothing here defines Extra.nope
     const JavaTarget missing_class{"Lcom/nope/Nope;", "x", "()V", ReplacementKind::RETURN_VOID, Tier::MAX,
                                    SurfaceId::OKHTTP_PINNER, "test"};
     CHECK(patch_target(v, missing_class) == PatchResult::CLASS_ABSENT);
-    CHECK(!class_present(v, missing_class));
     // A class referenced but not defined here (java.lang.String is in the fixture's type_ids).
     const JavaTarget foreign{"Ljava/lang/String;", "length", "()I", ReplacementKind::RETURN_FALSE, Tier::MAX,
                              SurfaceId::OKHTTP_PINNER, "test"};

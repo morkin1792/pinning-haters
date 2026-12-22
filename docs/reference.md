@@ -163,7 +163,7 @@ The complete schema is `examples/config.example.json`:
 | `packages.<pkg>.export_client_cert` | bool | `false` | Mutual TLS: when the app presents a client certificate, save the certificate chain and its private key to `/data/adb/pinning_haters/client_certs/<package>/<host>-<hash>.pem` (root, 0600). Only for keys that exist in the app's memory; a key in the Android Keystore cannot be exported and the log says so. See [Client certificates](#client-certificates-export_client_cert). |
 | `packages.<pkg>.redirect_ports` | array of port numbers | `[]` | Further TCP ports of that package sent to the same proxy, for an API that is not on 80 or 443 (up to 16). Only with `redirect`. Shown in the launch log as `redirect=<ip:port>+8443,9443(relay)`. |
 | `packages.<pkg>.relay` | bool | `true` | How the redirected connections reach the proxy. `true`: through a relay in the root companion that asks the proxy for each destination with `CONNECT`, so any HTTP proxy works as it is. `false`: the firewall sends them to the proxy untouched, and the proxy must accept direct connections (Burp: "Support invisible proxying"). Only with `redirect`. See [The relay](#the-relay). |
-| `relax_hostname_verification` | bool | `false` | Also neutralise hostname verifiers (`okhttp3.internal.tls.OkHostnameVerifier`, an app-bundled Apache `AbstractVerifier`). Not `HttpsURLConnection`'s default verifier, which is bootclasspath. Hostname verification is not pinning; a proxy presenting a certificate for the right host does not need this. |
+| `relax_hostname_verification` | bool | `false` | Also neutralise hostname verifiers: every class in the app's code that implements `HostnameVerifier.verify(String, SSLSession)`, whatever it is called (OkHttp's, Apache's, the app's own), plus the internal forms of OkHttp and of an app-bundled Apache `AbstractVerifier`. Not `HttpsURLConnection`'s default verifier, which is bootclasspath. Hostname verification is not pinning; a proxy presenting a certificate for the right host does not need this. |
 | `surfaces.platform_tls` | bool | `true` | The conscrypt `custom_verify` wrap. |
 | `surfaces.java_dex` | bool | `true` | DEX patching at verification time. `okhttp_pinner` and `hostname_verifier` depend on it. |
 | `surfaces.bundled_tls` | bool | `true` | GOT hooks for app-shipped `libssl`/`libcrypto` consumers, and the Flutter `libflutter.so` pointer swap. |
@@ -337,6 +337,10 @@ read from the proxy's own leaf (the first DNS name in its subjectAltName), and t
 to be 443. The session's layout is not trusted blindly: `certs` is found as the word before the
 one holding the table's address, every pointer is read with a call that fails instead of
 faulting, and the leaf must be well-formed DER, or the chain is left as served.
+
+**Connections to a bare address** carry no server name. The host is then the first IPv4 address the
+proxy's certificate lists, which is the address the app dialled or, when the proxy copied the real
+certificate's list, one that the same certificate covers.
 
 What each stack gets:
 

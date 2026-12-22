@@ -23,6 +23,7 @@
 #include "../ipc.h"
 #include "../log/log.h"
 #include "boringssl_table.h"
+#include "chain_swap.h"
 #include "peer_chain.h"
 #include "tls_hooks.h"
 
@@ -73,6 +74,9 @@ struct Provider {
     void* (*buffer_new)(const uint8_t* data, size_t len, void* pool);
     void* (*sk_new_null)();
     size_t (*sk_push)(void* sk, void* p);
+    void* (*sk_value)(const void* sk, size_t i);
+    const uint8_t* (*buffer_data)(const void* buf);
+    size_t (*buffer_len)(const void* buf);
 };
 Provider g_p{};
 bool g_p_ok = false;
@@ -93,7 +97,12 @@ void resolve_provider() {
     if (!g_p.sk_new_null) g_p.sk_new_null = reinterpret_cast<decltype(g_p.sk_new_null)>(slot_value(lib, "OPENSSL_sk_new_null"));
     g_p.sk_push = reinterpret_cast<decltype(g_p.sk_push)>(slot_value(lib, "sk_push"));
     if (!g_p.sk_push) g_p.sk_push = reinterpret_cast<decltype(g_p.sk_push)>(slot_value(lib, "OPENSSL_sk_push"));
-    g_p_ok = g_p.get_servername && g_p.buffer_new && g_p.sk_new_null && g_p.sk_push;
+    g_p.sk_value = reinterpret_cast<decltype(g_p.sk_value)>(slot_value(lib, "sk_value"));
+    if (!g_p.sk_value) g_p.sk_value = reinterpret_cast<decltype(g_p.sk_value)>(slot_value(lib, "OPENSSL_sk_value"));
+    g_p.buffer_data = reinterpret_cast<decltype(g_p.buffer_data)>(slot_value(lib, "CRYPTO_BUFFER_data"));
+    g_p.buffer_len = reinterpret_cast<decltype(g_p.buffer_len)>(slot_value(lib, "CRYPTO_BUFFER_len"));
+    g_p_ok = g_p.get_servername && g_p.buffer_new && g_p.sk_new_null && g_p.sk_push && g_p.sk_value &&
+             g_p.buffer_data && g_p.buffer_len;
     if (!g_p_ok) PH_LOGW("[peer_chain] libjavacrypto lacks an import the chain swap needs; real_chain is off");
 }
 
@@ -274,7 +283,15 @@ const void* conscrypt_get0_peer_certificates(const void* ssl) {
     pthread_once(&g_p_once, resolve_provider);
     if (!g_p_ok) return served;
     const char* host = g_p.get_servername(ssl, TLSEXT_NAMETYPE_host_name);
-    const RealChain* chain = real_chain_for(host, peer_port(ssl));  // no SNI: nothing to ask for
+    char address[INET_ADDRSTRLEN];
+    if (!host) {
+        // No name in the handshake: the app connected to a bare address. An engine has no socket to
+        // ask, but the proxy's leaf lists the address, alone or among those of the real certificate.
+        const void* leaf = g_p.sk_value(served, 0);
+        if (leaf && chain_swap::leaf_ipv4(g_p.buffer_data(leaf), g_p.buffer_len(leaf), address, sizeof(address)))
+            host = address;
+    }
+    const RealChain* chain = real_chain_for(host, peer_port(ssl));
     if (!chain) return served;
     pthread_mutex_lock(&g_lock);
     const void* real = conscrypt_stack(chain);

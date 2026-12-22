@@ -33,7 +33,10 @@ Two more exclusions:
   `android.net.http.*`, the platform's `org.apache.http.legacy`) are preloaded in zygote and
   AOT-compiled into the boot image. There is no app-owned DEX to patch. They cannot be Java targets.
 - **Interface methods** (`javax.net.ssl.X509TrustManager.checkServerTrusted`,
-  `javax.net.ssl.HostnameVerifier.verify`) have no bytecode. Target the implementing class instead.
+  `javax.net.ssl.HostnameVerifier.verify`) have no bytecode. Target what implements them: with
+  `class_descriptor = nullptr` the row matches every class that has a body for the method. That works
+  under any amount of minification, because a class that implements a platform interface must keep the
+  method's name and signature.
 
 Hostname verification is not pinning. Entries for hostname verifiers go under
 `SurfaceId::HOSTNAME_VERIFIER`, which the manager gates behind `relax_hostname_verification`.
@@ -42,7 +45,7 @@ Hostname verification is not pinning. Entries for hostname verifiers go under
 
 ```cpp
 struct JavaTarget {
-  const char* class_descriptor;  // "Lokhttp3/CertificatePinner;"  (DEX descriptor, L...; form)
+  const char* class_descriptor;  // "Lokhttp3/CertificatePinner;"  (DEX descriptor, L...; form), or nullptr
   const char* method_name;       // "check"  (exact, including Kotlin suffixes like "check$okhttp")
   const char* method_signature;  // "(Ljava/lang/String;Ljava/util/List;)V"  (DEX method descriptor)
   ReplacementKind replacement;   // RETURN_VOID | RETURN_TRUE | RETURN_FALSE | RETURN_THIS | INTERCEPTOR_PROCEED | RETURN_NEW_INSTANCE | CHROMIUM_TRUST_LEAF
@@ -52,6 +55,13 @@ struct JavaTarget {
 };
 ```
 
+- **The package does not have to match.** A row names a library class, and SDKs carry copies of
+  libraries moved to their own package (`com.vendor.okhttp3.CertificatePinner`). The simple class name
+  and the method must be the same; the package in front of it may be anything, in the class and in the
+  signature's library types alike. `java.*` and `javax.*` types must match exactly. Do not add a second
+  row for a moved copy or for a library's older package name.
+- `class_descriptor = nullptr` matches every class that defines the method, and is only for methods
+  whose name and signature minification cannot change (platform interfaces).
 - The class must be **defined** in the DEX, not just referenced. A class referenced here but
   defined in another DEX reports `CLASS_ABSENT` for this DEX and is picked up when that DEX is
   verified.
@@ -63,7 +73,8 @@ struct JavaTarget {
 - `CHROMIUM_TRUST_LEAF` is specific to `AndroidNetworkLibrary.verifyServerCertificates`: it calls
   `addTestRootCertificate(certChain[0])` on the same class and then the one other *static* method in
   the DEX with the same signature (the R8-renamed `X509Util` verifier, found by
-  `find_static_method_by_proto`). Scratch is v0 when the method has a free local; on the
+  `find_static_method_by_proto`; the signature is the one found in that DEX, so a relocated Cronet
+  finds its own). Scratch is v0 when the method has a free local; on the
   5-argument form the last parameter (`sctList`, nullable) doubles as scratch when R8 left no locals,
   which is what the real WebView build looks like. Needs `outs_size >= ins_size`. `no_callee` means
   either method is missing, `no_registers` that neither scratch option applies.
@@ -94,9 +105,11 @@ struct JavaTarget {
 ### Test expectations for a Java target
 
 `tests/dex_patcher/test_dex_patcher.cpp` runs the **production table** against a d8-built fixture
-(`tests/dex_patcher/fixture/`) and asserts exact counts: every `OKHTTP_PINNER` entry patches
-(`okhttp_ok == 4`), both `okhttp3/internal/tls` entries patch (`hostname_ok == 2`), and the Apache
-entries are absent (`apache_absent == 4`). Adding an entry changes those numbers, so:
+(`tests/dex_patcher/fixture/`) and asserts exact counts of patched methods per surface: `okhttp_ok == 6`
+(four OkHttp 3 and later overloads, two of OkHttp 2 in its old package), `hostname_ok == 4`,
+`cronet_ok == 4` and `chromium_ok == 2` (each class is there twice, once relocated), and the Apache
+entries are absent (`absent == 3`). It also checks that looking for a row without writing finds the
+same methods and changes no byte. Adding an entry changes those numbers, so:
 
 1. Add a shape-compatible stand-in class to `tests/dex_patcher/fixture/` with the exact descriptor,
    name and signature. Give the body try/catch, a `switch` (payload data inside `insns[]`) and

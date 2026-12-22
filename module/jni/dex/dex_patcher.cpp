@@ -242,13 +242,6 @@ PatchResult patch_code_item(CodeItem* code, size_t bytes_available, ReplacementK
     return PatchResult::OK;
 }
 
-bool class_present(const View& v, const JavaTarget& target) {
-    const int32_t s = v.find_string(target.class_descriptor);
-    if (s < 0) return false;
-    const int32_t t = v.find_type(static_cast<uint32_t>(s));
-    return t >= 0 && v.find_class_def(static_cast<uint32_t>(t)) != nullptr;
-}
-
 PatchResult patch_code_item_interceptor(CodeItem* code, size_t bytes_available, uint32_t request_method,
                                         uint32_t proceed_method) {
     if (bytes_available < sizeof(CodeItem)) return PatchResult::MALFORMED;
@@ -412,87 +405,127 @@ size_t insn_units(const uint16_t* units, size_t remaining) {
 
 namespace {
 
-// One class: find the target method by name and signature, apply the replacement.
-PatchResult patch_in_class(const View& v, const ClassDef& cd, const JavaTarget& target, int32_t name_string) {
-    PatchResult result = PatchResult::METHOD_ABSENT;
-    const bool well_formed = for_each_method(v, cd, [&](const EncodedMethod& m) {
-        const MethodId* id = v.method_id(m.method_idx);
-        if (!id) {
-            result = PatchResult::MALFORMED;
-            return false;
+// Compares two type descriptors or two signatures. They are equal when they are the same text, except
+// that a library class also equals its copy in another package: same simple name, any path. The
+// platform's own types (java.*, javax.*) have no copies.
+bool same_or_relocated(const char* want, const char* have) {
+    while (*want && *have) {
+        if (*want != *have) return false;
+        if (*want != 'L') {
+            want++;
+            have++;
+            continue;
         }
-        if (id->name_idx != static_cast<uint32_t>(name_string) ||
-            !v.proto_matches(id->proto_idx, target.method_signature))
-            return true;
-        if (m.code_off == 0 || (m.access_flags & (ACC_NATIVE | ACC_ABSTRACT))) {
-            result = PatchResult::NO_CODE;
-            return false;
-        }
-        auto* code = const_cast<CodeItem*>(v.at<CodeItem>(m.code_off));
-        if (!code) {
-            result = PatchResult::MALFORMED;
-            return false;
-        }
-        if (target.replacement == ReplacementKind::CHROMIUM_TRUST_LEAF) {
-            const int32_t add_root = v.find_method(target.class_descriptor, "addTestRootCertificate", "([B)V");
-            const int32_t inner = v.find_static_method_by_proto(target.method_signature, target.class_descriptor);
-            if (add_root < 0 || inner < 0) {
-                result = PatchResult::NO_CALLEE;
+        const char* want_end = strchr(want, ';');
+        const char* have_end = strchr(have, ';');
+        if (!want_end || !have_end) return false;
+        const size_t want_len = static_cast<size_t>(want_end - want), have_len = static_cast<size_t>(have_end - have);
+        if (want_len != have_len || memcmp(want, have, want_len) != 0) {
+            if (strncmp(want, "Ljava", 5) == 0) return false;
+            const auto* want_name = static_cast<const char*>(memrchr(want, '/', want_len));
+            const auto* have_name = static_cast<const char*>(memrchr(have, '/', have_len));
+            if (!want_name || !have_name || want_end - want_name != have_end - have_name ||
+                memcmp(want_name, have_name, static_cast<size_t>(want_end - want_name)) != 0)
                 return false;
-            }
+        }
+        want = want_end + 1;
+        have = have_end + 1;
+    }
+    return *want == *have;
+}
+
+// Applies the row's replacement to one method. `cls` and `signature` are the ones found in this DEX,
+// which for a relocated copy are not the row's own.
+PatchResult patch_method(const View& v, const EncodedMethod& m, const JavaTarget& target, const char* cls,
+                         const char* signature) {
+    auto* code = const_cast<CodeItem*>(v.at<CodeItem>(m.code_off));
+    if (!code) return PatchResult::MALFORMED;
+    const size_t available = v.available_from(m.code_off);
+    switch (target.replacement) {
+        case ReplacementKind::CHROMIUM_TRUST_LEAF: {
+            const int32_t add_root = v.find_method(cls, "addTestRootCertificate", "([B)V");
+            const int32_t inner = v.find_static_method_by_proto(signature, cls);
+            if (add_root < 0 || inner < 0) return PatchResult::NO_CALLEE;
             // Only the 5-argument form ends in a nullable blob (sctList) that may serve as scratch.
-            const bool droppable = strstr(target.method_signature, "[B[B)") != nullptr;
-            result = patch_code_item_chromium(code, v.available_from(m.code_off), static_cast<uint32_t>(add_root),
-                                              static_cast<uint32_t>(inner), droppable);
-            return false;
+            const bool droppable = strstr(signature, "[B[B)") != nullptr;
+            return patch_code_item_chromium(code, available, static_cast<uint32_t>(add_root),
+                                            static_cast<uint32_t>(inner), droppable);
         }
-        if (target.replacement == ReplacementKind::RETURN_NEW_INSTANCE) {
+        case ReplacementKind::RETURN_NEW_INSTANCE: {
             const bool int_arg = target.aux_ctor && strcmp(target.aux_ctor, "(I)V") == 0;
-            if (!target.aux_type || !target.aux_ctor || (!int_arg && strcmp(target.aux_ctor, "()V") != 0)) {
-                result = PatchResult::NO_CALLEE;
-                return false;
-            }
+            if (!target.aux_type || !target.aux_ctor || (!int_arg && strcmp(target.aux_ctor, "()V") != 0))
+                return PatchResult::NO_CALLEE;
             const int32_t type_string = v.find_string(target.aux_type);
             const int32_t type_idx = type_string < 0 ? -1 : v.find_type(static_cast<uint32_t>(type_string));
             const int32_t ctor = v.find_method(target.aux_type, "<init>", target.aux_ctor);
-            if (type_idx < 0 || ctor < 0) {
-                result = PatchResult::NO_CALLEE;
-                return false;
-            }
-            result = patch_code_item_new_instance(code, v.available_from(m.code_off), static_cast<uint32_t>(type_idx),
-                                                  static_cast<uint32_t>(ctor), int_arg);
-            return false;
+            if (type_idx < 0 || ctor < 0) return PatchResult::NO_CALLEE;
+            return patch_code_item_new_instance(code, available, static_cast<uint32_t>(type_idx),
+                                                static_cast<uint32_t>(ctor), int_arg);
         }
-        if (target.replacement == ReplacementKind::INTERCEPTOR_PROCEED) {
+        case ReplacementKind::INTERCEPTOR_PROCEED: {
             const int32_t request = v.find_method("Lokhttp3/Interceptor$Chain;", "request", "()Lokhttp3/Request;");
             const int32_t proceed =
                 v.find_method("Lokhttp3/Interceptor$Chain;", "proceed", "(Lokhttp3/Request;)Lokhttp3/Response;");
-            if (request < 0 || proceed < 0) {
-                result = PatchResult::NO_CALLEE;
-                return false;
-            }
-            result = patch_code_item_interceptor(code, v.available_from(m.code_off), static_cast<uint32_t>(request),
-                                                 static_cast<uint32_t>(proceed));
-            return false;
+            if (request < 0 || proceed < 0) return PatchResult::NO_CALLEE;
+            return patch_code_item_interceptor(code, available, static_cast<uint32_t>(request),
+                                               static_cast<uint32_t>(proceed));
         }
-        result = patch_code_item(code, v.available_from(m.code_off), target.replacement);
-        return false;
-    });
-    return well_formed ? result : PatchResult::MALFORMED;
+        default: return patch_code_item(code, available, target.replacement);
+    }
 }
 
 }  // namespace
 
-PatchResult patch_target(const View& v, const JavaTarget& target) {
-    const int32_t class_string = v.find_string(target.class_descriptor);
-    if (class_string < 0) return PatchResult::CLASS_ABSENT;
-    const int32_t type_idx = v.find_type(static_cast<uint32_t>(class_string));
-    if (type_idx < 0) return PatchResult::CLASS_ABSENT;
-    const ClassDef* cd = v.find_class_def(static_cast<uint32_t>(type_idx));
-    if (!cd) return PatchResult::CLASS_ABSENT;  // referenced here, defined in another DEX
-    const int32_t name_string = v.find_string(target.method_name);
-    if (name_string < 0) return PatchResult::METHOD_ABSENT;
-    return patch_in_class(v, *cd, target, name_string);
+TargetMatch match_target(const View& v, const JavaTarget& target, bool write) {
+    TargetMatch out;
+    const int32_t name = v.find_string(target.method_name);
+    const auto* ids = v.at<MethodId>(v.hdr->method_ids_off, v.hdr->method_ids_size);
+    if (name < 0 || !ids) return out;
+    PatchResult failure = PatchResult::OK;
+    int32_t counted_class = -1;  // method_ids are sorted by class, so one class is one run
+    for (uint32_t i = 0; i < v.hdr->method_ids_size; i++) {
+        if (ids[i].name_idx != static_cast<uint32_t>(name)) continue;
+        const char* cls = v.type_descriptor(ids[i].class_idx);
+        if (!cls || (target.class_descriptor && !same_or_relocated(target.class_descriptor, cls))) continue;
+        char signature[SIGNATURE_MAX];
+        const bool shape = v.signature(ids[i].proto_idx, signature, sizeof(signature)) &&
+                           same_or_relocated(target.method_signature, signature);
+        if (!shape && !target.class_descriptor) continue;  // some other method of that name, somewhere
+        const ClassDef* cd = v.find_class_def(ids[i].class_idx);
+        if (!cd) continue;  // referenced here, defined in another DEX
+
+        // A method id is only a reference: the class may inherit the method instead of defining it.
+        EncodedMethod found{};
+        bool defined = false;
+        const bool well_formed = for_each_method(v, *cd, [&](const EncodedMethod& m) {
+            if (m.method_idx != i) return true;
+            found = m;
+            defined = true;
+            return false;
+        });
+        if (!well_formed && failure == PatchResult::OK) failure = PatchResult::MALFORMED;
+        if (!well_formed || !defined) continue;
+        const bool has_code = found.code_off != 0 && !(found.access_flags & (ACC_NATIVE | ACC_ABSTRACT));
+        if (!has_code && !target.class_descriptor) continue;  // an interface that declares it
+        if (counted_class != ids[i].class_idx) {
+            counted_class = ids[i].class_idx;
+            out.classes++;
+        }
+        if (!shape) continue;
+        out.methods++;
+        const PatchResult r = !has_code ? PatchResult::NO_CODE
+                              : write   ? patch_method(v, found, target, cls, signature)
+                                        : PatchResult::OK;
+        if (r != PatchResult::OK) {
+            if (failure == PatchResult::OK) failure = r;
+        } else if (write) {
+            out.patched++;
+        }
+    }
+    if (failure != PatchResult::OK) out.result = failure;
+    else if (out.methods > 0) out.result = PatchResult::OK;
+    else if (out.classes > 0) out.result = PatchResult::METHOD_ABSENT;
+    return out;
 }
 
 }  // namespace ph::dex

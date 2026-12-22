@@ -15,6 +15,9 @@
 // up, not crash the app.
 namespace ph::dex {
 
+// Covers any realistic method signature; a longer one simply does not match.
+constexpr size_t SIGNATURE_MAX = 512;
+
 struct View {
     const uint8_t* base = nullptr;  // container base (same as the header for versions 035–040)
     size_t size = 0;
@@ -37,7 +40,9 @@ struct View {
     int32_t find_type(uint32_t string_idx) const;
     const ClassDef* find_class_def(uint32_t type_idx) const;  // linear; nullptr if defined elsewhere
     const MethodId* method_id(uint32_t idx) const;
-    // "(Ljava/lang/String;Ljava/util/List;)V" against a proto_id.
+    // Writes a proto_id as "(Ljava/lang/String;Ljava/util/List;)V". False when it is malformed or does
+    // not fit in `size` bytes.
+    bool signature(uint32_t proto_idx, char* out, size_t size) const;
     bool proto_matches(uint32_t proto_idx, const char* signature) const;
     // Index into method_ids of class->name(signature), or -1. The class only has to be *referenced*
     // by this DEX (an interface the patched method calls), not defined in it.

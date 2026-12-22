@@ -8,6 +8,7 @@
 // see <https://www.gnu.org/licenses/> for details.
 #include "companion_chain.h"
 
+#include <arpa/inet.h>
 #include <dlfcn.h>
 #include <glob.h>
 #include <dirent.h>
@@ -104,6 +105,11 @@ void load_ssl() {
     if (!g_ssl_ok) note("real_chain: the platform BoringSSL lacks a function the fetch needs");
 }
 
+bool is_address(const std::string& host) {
+    in_addr address;
+    return inet_pton(AF_INET, host.c_str(), &address) == 1;
+}
+
 // [uint32 len][der]... leaf first, or empty when the server could not be reached.
 std::vector<uint8_t> fetch_chain(const std::string& host, uint16_t port, const std::string& proxy) {
     std::vector<uint8_t> out;
@@ -121,8 +127,9 @@ std::vector<uint8_t> fetch_chain(const std::string& host, uint16_t port, const s
     void* ctx = g_ssl.SSL_CTX_new(g_ssl.TLS_method());
     void* ssl = ctx ? g_ssl.SSL_new(ctx) : nullptr;
     // BoringSSL's client default is SSL_VERIFY_NONE: the handshake completes whatever is presented.
-    if (ssl && g_ssl.SSL_set_tlsext_host_name(ssl, host.c_str()) == 1 && g_ssl.SSL_set_fd(ssl, fd) == 1 &&
-        g_ssl.SSL_connect(ssl) == 1) {
+    // An address is never sent as a server name; without one the server presents what the app would get.
+    if (ssl && (is_address(host) || g_ssl.SSL_set_tlsext_host_name(ssl, host.c_str()) == 1) &&
+        g_ssl.SSL_set_fd(ssl, fd) == 1 && g_ssl.SSL_connect(ssl) == 1) {
         if (const void* sk = g_ssl.SSL_get0_peer_certificates(ssl)) {
             for (size_t i = 0, n = g_ssl.sk_num(sk); i < n; i++) {
                 const void* buf = g_ssl.sk_value(sk, i);
@@ -409,7 +416,8 @@ std::vector<uint8_t> chain_for(const std::string& host, uint16_t port, const std
     g_cache[key] = {now, chain};
     if (!chain.empty()) {
         g_failures = 0;
-    } else if (++g_failures >= FAILURES_BEFORE_PAUSE) {
+    } else if (!is_address(host) && ++g_failures >= FAILURES_BEFORE_PAUSE) {
+        // Apps try lists of addresses, dead ones included: those say nothing about the phone's network.
         g_failures = 0;
         g_paused_until = now + FAILURE_TTL_S;
         note("real_chain: %d fetches in a row failed; not fetching for %ld s (does the phone reach the internet? see real_chain_proxy)",

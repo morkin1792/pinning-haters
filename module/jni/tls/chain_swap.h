@@ -28,6 +28,12 @@ bool safe_read(const void* addr, void* out, size_t len);
 // proxy mints its leaf for the host the app asked for, so this is that host. false: no usable name.
 bool leaf_dns_name(const uint8_t* der, size_t len, char* out, size_t out_size);
 
+// The first IPv4 address of the subjectAltName, as text, for a connection made to a bare address (no
+// host name to ask for). Proxies write it as an iPAddress or as a dNSName (Burp). A certificate that
+// lists several addresses names the first, not necessarily the one the app connected to; the servers
+// behind one certificate are taken to present the same chain, as with names in leaf_dns_name.
+bool leaf_ipv4(const uint8_t* der, size_t len, char* out, size_t out_size);
+
 // Address of SSL_SESSION::certs. The session keeps `certs` immediately before `x509_method`, and
 // the method table's address is known (the caller located it), so the word before the one that
 // holds that address is the slot. nullptr when the session does not carry the pointer.

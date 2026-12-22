@@ -1614,3 +1614,37 @@ now listens (`companion_relay.cpp`), reads the real destination from the kernel
   logged when it closes, so one still open is missing from the log.
 
 Verified on the K20: the whole matrix through the relay equals the table without it.
+
+### Java rows match a simple class name in any package (owner request, 2026-12-22)
+
+Libraries ship private copies of OkHttp, Conscrypt and Cronet under their own package, so rows
+spelled `Lokhttp3/CertificatePinner;` reported `present=no` in apps that do pin with it. A row's
+class now matches by simple name in any package, and so do library types in its signature; `java.*`
+types must match exactly. That keeps a match specific: name, method and signature must all agree.
+
+- **A row with no class name means every class that defines the method.** Only
+  `HostnameVerifier.verify(String, SSLSession)` uses it: that signature belongs to the interface, and
+  nobody else has a reason to write it. It stays in the opt-in `relax_hostname_verification` group.
+- The separate rows for OkHttp 2.x, the Play services Conscrypt and babylon's transparency library
+  were duplicates under this rule and were removed.
+- `INTERCEPTOR_PROCEED` still calls OkHttp's `Interceptor.Chain` by its full name; with a moved
+  OkHttp the row reports `no_callee`. Add the callee's package when an app needs it.
+- Minified names are a different problem; the string anchor (2026-12-18) covers that one.
+
+Verified on the K20 with an app that ships a moved Cronet and OkHttp, and offline over the DEX files
+of 83 apps: no crash, every matched method patched.
+
+### `real_chain` for a bare address: the address is the host (2026-12-22)
+
+A connection to an IP address has no server name, so there was no host to fetch for, and the proxy's
+certificate cannot satisfy the app's name check. When the connection carries no name and the proxy's
+leaf names an IPv4 address, that address is what the companion connects to, sending no server name.
+
+- The address is read from the leaf (as an IP entry, or as a DNS entry holding an address, which is
+  how Burp writes it), because Android's default sockets have no file descriptor to ask.
+- The port is taken as 443 when it cannot be read from a descriptor.
+- A failed fetch by address does not count towards the pause that protects a phone without internet:
+  apps dial dead addresses on purpose.
+
+Verified on the K20 with an app that dials four addresses: with `real_chain` off all 16 connections
+close after the handshake; with it on the requests are answered.

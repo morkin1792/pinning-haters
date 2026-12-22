@@ -263,6 +263,19 @@ int chain_swap_checks() {
     CHECK(!leaf_dns_name(bad, sizeof(bad), host, sizeof(host)));  // not a host name
     const uint8_t none[] = {0x30, 0x03, 0x02, 0x01, 0x05};
     CHECK(!leaf_dns_name(none, sizeof(none), host, sizeof(host)));
+    // Addresses. A dNSName, an IPv6 iPAddress, then two IPv4 ones: the first IPv4, and still the name.
+    const uint8_t ip[] = {0x06, 0x03, 0x55, 0x1d, 0x11, 0x04, 0x23, 0x30, 0x21, 0x82, 0x01, 'a',
+                          0x87, 0x10, 0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0, 0, 0, 0, 0, 1,
+                          0x87, 0x04, 203,  0,    113,  7,    0x87, 0x04, 1,    2,    3,    4};
+    CHECK(leaf_ipv4(ip, sizeof(ip), host, sizeof(host)) && strcmp(host, "203.0.113.7") == 0);
+    CHECK(leaf_dns_name(ip, sizeof(ip), host, sizeof(host)) && strcmp(host, "a") == 0);
+    // An address written as a dNSName, and a name that is no address.
+    const uint8_t ip_dns[] = {0x06, 0x03, 0x55, 0x1d, 0x11, 0x04, 0x0b, 0x30, 0x09,
+                              0x82, 0x07, '1',  '.',  '2',  '.',  '3',  '.',  '4'};
+    CHECK(leaf_ipv4(ip_dns, sizeof(ip_dns), host, sizeof(host)) && strcmp(host, "1.2.3.4") == 0);
+    CHECK(!leaf_ipv4(ip_dns, sizeof(ip_dns), host, 7));  // does not fit
+    CHECK(!leaf_ipv4(ip_dns, sizeof(ip_dns) - 1, host, sizeof(host)));
+    CHECK(!leaf_ipv4(san, sizeof(san), host, sizeof(host)) && !leaf_ipv4(none, sizeof(none), host, sizeof(host)));
 
     // A DER SEQUENCE of 100 bytes stands in for a certificate.
     std::string cert(100, '\x05');

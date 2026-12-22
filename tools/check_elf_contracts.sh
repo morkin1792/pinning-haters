@@ -46,11 +46,12 @@ for api in "${apis[@]}"; do
     # real_chain: the peer-chain getter whose slot is rewritten, and the provider functions the
     # replacement reads from libjavacrypto's own slots (the stack helpers were renamed in API 35).
     missing=""
-    for sym in SSL_get0_peer_certificates SSL_get_servername CRYPTO_BUFFER_new; do
+    for sym in SSL_get0_peer_certificates SSL_get_servername CRYPTO_BUFFER_new CRYPTO_BUFFER_data CRYPTO_BUFFER_len; do
         imports "$dir/libjavacrypto.so" "$sym" || missing="$missing $sym"
     done
     { imports "$dir/libjavacrypto.so" sk_new_null || imports "$dir/libjavacrypto.so" OPENSSL_sk_new_null; } || missing="$missing sk_new_null"
     { imports "$dir/libjavacrypto.so" sk_push || imports "$dir/libjavacrypto.so" OPENSSL_sk_push; } || missing="$missing sk_push"
+    { imports "$dir/libjavacrypto.so" sk_value || imports "$dir/libjavacrypto.so" OPENSSL_sk_value; } || missing="$missing sk_value"
     if [ -z "$missing" ]; then
         echo "   PASS real_chain: libjavacrypto.so imports SSL_get0_peer_certificates and the helpers its replacement needs"
     else

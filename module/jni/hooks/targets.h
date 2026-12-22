@@ -72,7 +72,10 @@ enum class ReplacementKind : uint8_t {
 };
 
 struct JavaTarget {
-    const char* class_descriptor;  // "Lokhttp3/CertificatePinner;"
+    // "Lokhttp3/CertificatePinner;". Matches the class in any package (see dex::TargetMatch), so a
+    // copy shaded into an SDK needs no row of its own. nullptr: every class that defines the method,
+    // for methods declared by a platform interface, whose name and signature minification must keep.
+    const char* class_descriptor;
     const char* method_name;       // "check"
     const char* method_signature;  // "(Ljava/lang/String;Ljava/util/List;)V"
     ReplacementKind replacement;

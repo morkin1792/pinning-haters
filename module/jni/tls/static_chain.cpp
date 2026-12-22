@@ -56,9 +56,13 @@ bool static_session_cache_objects(void* session) {
     void** const slot = chain_swap::find_certs_slot(session, e.table);
     std::string leaf;
     char host[256];
-    if (!slot || !chain_swap::leaf_of(*slot, &leaf) ||
-        !chain_swap::leaf_dns_name(reinterpret_cast<const uint8_t*>(leaf.data()), leaf.size(), host, sizeof(host))) {
-        PH_LOGD("[peer_chain] static BoringSSL session without a readable leaf or DNS name; chain left as served");
+    const auto named = [&] {
+        const auto* der = reinterpret_cast<const uint8_t*>(leaf.data());
+        return chain_swap::leaf_dns_name(der, leaf.size(), host, sizeof(host)) ||
+               chain_swap::leaf_ipv4(der, leaf.size(), host, sizeof(host));
+    };
+    if (!slot || !chain_swap::leaf_of(*slot, &leaf) || !named()) {
+        PH_LOGD("[peer_chain] static BoringSSL session without a readable leaf or name; chain left as served");
         return orig(session);
     }
     // ponytail: the session does not carry the port; a static BoringSSL talking TLS elsewhere than 443
