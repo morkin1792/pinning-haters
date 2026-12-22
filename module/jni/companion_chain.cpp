@@ -399,7 +399,10 @@ bool install_cas(pid_t pid, uid_t uid, const std::string& ns, const std::string&
     const std::string stage = std::string(config::DIR) + "/ca/" + package + "-" + std::to_string(pid);
     mkdir(config::DIR, 0700);
     mkdir((std::string(config::DIR) + "/ca").c_str(), 0700);
-    std::string script = "rm -rf '" + stage + "'\n";
+    // Leftovers of a run that died with this pid go now, not in the script: the CA files below are
+    // written before the script runs.
+    if (FILE* p = popen(("rm -rf '" + stage + "'").c_str(), "r")) pclose(p);
+    std::string script;
     bool any = false;
     for (int i = 0; i < 2; i++) {
         if (access(dirs[i], F_OK) != 0) continue;
@@ -416,10 +419,10 @@ bool install_cas(pid_t pid, uid_t uid, const std::string& ns, const std::string&
             }
             if (!write_file(extra + "/" + name, pem_of(ca.der))) return false;
         }
-        // A copy that fails leaves no staged folder, so nothing is mounted from a partial one.
+        // A copy that fails ends the script before "mounted": nothing is mounted from a partial one.
         const std::string staged = stage + "/d" + std::to_string(i);
-        script += std::string("cp -rp ") + dirs[i] + "/. '" + staged + "' && cp '" + extra + "'/* '" + staged + "'/ || rm -rf '" +
-                  staged + "'\n";
+        script += std::string("cp -rp ") + dirs[i] + "/. '" + staged + "' && cp '" + extra + "'/* '" + staged + "'/ || { rm -rf '" +
+                  stage + "'; exit 1; }\n";
         any = true;
     }
     if (!any || !still_the_app(pid, uid) || mount_ns(pid) != ns) {
