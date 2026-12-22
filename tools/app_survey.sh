@@ -13,6 +13,14 @@
 set -euo pipefail
 dev=${PH_DEVICE:?set PH_DEVICE to the adb serial}
 proxy=${1:?proxy ip:port}; wait=${2:?seconds per app}; shift 2
+# A proxy whose own upstream is down (a dead SOCKS tunnel) completes every handshake and answers 200
+# with its error page. The requests still show in its history, but no app gets a real answer.
+page=$(curl -sk -m 20 --connect-to "example.org:443:$proxy" https://example.org/ 2>/dev/null || true)
+if [ -n "$page" ] && ! grep -q "Example Domain" <<<"$page"; then
+    echo "WARNING: $proxy does not return real pages (example.org came back as something else)."
+    echo "Check the proxy's upstream or SOCKS setting: apps below get no real answer from any server."
+    echo
+fi
 adb() { command adb -s "$dev" "$@"; }
 cfg=/data/adb/pinning_haters/config.json
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT

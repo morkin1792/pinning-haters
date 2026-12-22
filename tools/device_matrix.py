@@ -34,6 +34,7 @@ import hashlib
 import json
 import os
 import re
+import socket
 import ssl
 import subprocess
 import sys
@@ -66,6 +67,9 @@ EXPECT = {
     "dart_bad_cert_callback": (None, None, P, P),
     "unity_system_trust":    (P, P, P, P),
     "unity_cert_handler":    (F, P, P, P),
+    # trust_proxy_ca did its mount. unity_system_trust alone cannot tell on a phone whose system
+    # store already holds the proxy's CA. Without a redirect it depends on the user CA store.
+    "unity_ca_mounted":      (F, None, P, P),
     "dotnet_system_trust":   (P, P, P, P),
     "dotnet_callback":       (F, P, P, P),
     "dotnet_sslstream":      (F, P, P, P),
@@ -122,21 +126,30 @@ class Phone:
         return ("package:" + package) in self.sh("pm list packages " + package)
 
     def direct_internet(self):
-        out = self.sh("printf 'HEAD / HTTP/1.0\\r\\nHost: example.org\\r\\n\\r\\n' | timeout 8 toybox nc -w 7 example.org 80 | head -1", timeout=30)
-        return out.startswith("HTTP/")
+        # 443, the port the fixtures use: some networks answer nothing on 80 yet pass TLS.
+        return any(self.reaches("example.org:443") for _ in range(2))
 
     def reaches(self, hostport):
         host, port = hostport.rsplit(":", 1)
         return "ok" in self.sh("toybox nc -w 4 %s %s </dev/null >/dev/null 2>&1 && echo ok" % (host, port), timeout=30)
 
 
+def launch(phone, package, start):
+    """Start a fixture; returns the logcat options that read its lines only. `logcat -c` alone is not
+    enough: it can leave lines of the previous run behind, "done" included."""
+    phone.sh("am force-stop %s; logcat -c; sleep 1" % package)
+    since = phone.sh("date +'%m-%d %H:%M:%S.000'").strip()
+    phone.sh("cd /; %s >/dev/null 2>&1" % start)
+    return "logcat -d -T '%s' " % since
+
+
 def run_testapp(phone, wait=150):
-    phone.sh("logcat -c; cd /; am force-stop %s; am start -n %s/.MainActivity --ez run true >/dev/null 2>&1" % (TESTAPP, TESTAPP))
+    logcat = launch(phone, TESTAPP, "am start -n %s/.MainActivity --ez run true" % TESTAPP)
     verdicts = {}
     deadline = time.time() + wait
     while time.time() < deadline:
         time.sleep(5)
-        out = phone.sh("logcat -d -s pinning-haters-test:I AndroidRuntime:E")
+        out = phone.sh(logcat + "-s pinning-haters-test:I AndroidRuntime:E")
         verdicts = dict(re.findall(r"pinning-haters-test: ([a-z_]+) (PASS|FAIL|SKIP)", out))
         # Another app crashing in the background also logs under AndroidRuntime: only ours counts.
         if "webview" in verdicts or ("Process: " + TESTAPP) in out:
@@ -153,6 +166,25 @@ def leaf_sha1(host):
         return None
 
 
+def proxy_forwards(hostport):
+    """Whether the proxy fetches real pages, asked from this machine; None when it cannot be asked.
+    A proxy whose own upstream is down still completes every handshake and answers 200 with its error
+    page: the TLS verdicts stand, but an app gets no real answer from any server."""
+    host, port = hostport.rsplit(":", 1)
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    body = b""
+    try:
+        with socket.create_connection((host, int(port)), timeout=20) as raw, \
+                ctx.wrap_socket(raw, server_hostname="example.org") as tls:
+            tls.sendall(b"GET / HTTP/1.1\r\nHost: example.org\r\nConnection: close\r\n\r\n")
+            while chunk := tls.recv(65536):
+                body += chunk
+    except OSError:  # a close without close_notify lands here too, after the page
+        pass
+    return b"Example Domain" in body if body else None
+
+
 def save_flutter_pin(phone, host, pin):
     """The file the app's "Learn the pin" writes, owned by the app, so the app reads it as its own."""
     d = "/data/user/0/%s/code_cache" % FLUTTER
@@ -161,25 +193,28 @@ def save_flutter_pin(phone, host, pin):
 
 
 def run_flutter(phone, wait=45):
-    phone.sh("logcat -c; cd /; am force-stop %s; am start -n %s/.MainActivity >/dev/null 2>&1" % (FLUTTER, FLUTTER))
+    logcat = launch(phone, FLUTTER, "am start -n %s/.MainActivity" % FLUTTER)
     verdicts = {}
     deadline = time.time() + wait
     while time.time() < deadline and len(verdicts) < 2:
         time.sleep(4)
-        verdicts = dict(re.findall(r"PH_FLUTTER ([a-z_]+) (PASS|FAIL)", phone.sh("logcat -d -s flutter:I")))
+        verdicts = dict(re.findall(r"PH_FLUTTER ([a-z_]+) (PASS|FAIL)", phone.sh(logcat + "-s flutter:I")))
     phone.sh("am force-stop " + FLUTTER)
     return verdicts
 
 
 def run_unity(phone, wait=240):
-    phone.sh("logcat -c; cd /; am force-stop %s; monkey -p %s -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1" % (UNITY, UNITY))
+    logcat = launch(phone, UNITY, "monkey -p %s -c android.intent.category.LAUNCHER 1" % UNITY)
     verdicts = {}
     deadline = time.time() + wait
     log = ""
     while time.time() < deadline and "PH_UNITY done" not in log:
         time.sleep(4)
-        log = phone.sh("logcat -d -s Unity:I")
+        log = phone.sh(logcat + "-s Unity:I")
         verdicts = dict(re.findall(r"PH_UNITY ([a-z_]+) (PASS|FAIL)", log))
+    if verdicts:
+        mounted = phone.su("grep -c \"/cacerts .* - tmpfs \" /proc/$(pidof %s)/mountinfo" % UNITY).strip()
+        verdicts["unity_ca_mounted"] = P if mounted not in ("", "0") else F
     phone.sh("am force-stop " + UNITY)
     return verdicts
 
@@ -200,8 +235,8 @@ def scenario_config(base, scenario, proxy, fetch_proxy):
     cfg = json.loads(json.dumps(base))
     cfg.setdefault("packages", {})
     cfg.setdefault("log", {})["enabled"] = True
-    if fetch_proxy:
-        cfg["real_chain_proxy"] = fetch_proxy
+    # The phone's own real_chain_proxy may be long gone; the header says "fetched directly" without one.
+    cfg["real_chain_proxy"] = fetch_proxy or ""
     # The phone owner's global choices (stealth tier, surfaces switched off) would skew every row:
     # the matrix measures the module's defaults.
     for key in ("stealth", "surfaces", "aot", "hide", "relax_hostname_verification", "real_chain"):
@@ -258,6 +293,10 @@ def main():
     have_test, have_flutter, have_unity = phone.installed(TESTAPP), phone.installed(FLUTTER), phone.installed(UNITY)
     direct = phone.direct_internet()
     proxy_ok = bool(args.proxy) and phone.reaches(args.proxy)
+    if proxy_ok and proxy_forwards(args.proxy) is False:
+        proxy_note = " reachable, but **it answers with its own error page** (its upstream is down)"
+    else:
+        proxy_note = " reachable" if proxy_ok else " **not reachable**"
     fetch_ok = bool(args.fetch_proxy) and phone.reaches(args.fetch_proxy)
     flutter_pin = leaf_sha1(args.flutter_host) if have_flutter else None
     if flutter_pin:
@@ -295,7 +334,7 @@ def main():
     out = ["## %s, Android %s (API %s), module %s" % (model, release, api, version), ""]
     out.append("Direct internet from the phone: %s. Proxy: %s. Real chains fetched %s." % (
         "yes" if direct else "**no**",
-        (args.proxy + (" reachable" if proxy_ok else " **not reachable**")) if args.proxy else "none given",
+        (args.proxy + proxy_note) if args.proxy else "none given",
         "through " + args.fetch_proxy if fetch_ok else "directly"))
     if not have_test:
         out.append("The test app is not installed (--testapp).")
