@@ -48,6 +48,8 @@ What runs, in order:
    applies), and one OpenVPN3 (OpenSSL) negative. To add one, pull the APK and extract
    `lib/arm64-v8a/<lib>.so` with `python3 -m zipfile -e`, or `cat` it out of `/data/app/*/<pkg>-*/lib/arm64/`
    on a rooted device; a new build that breaks the locator fails here, before it fails on a device.
+   Run once on 2026-12-22 over 21 official release engines, Flutter 2.0.0 to 3.50.4: the slot was
+   found in all of them, and matched the symbol table in the seven that ship one.
 6. `test_self_remap`: the test binary re-maps its own mappings with `hide/self_remap.cpp`, then
    checks that `/proc/self/maps` no longer names the file while code, `.rodata`, `.data` and `.bss`
    all survived. Same code path the module runs in an app after hooking.

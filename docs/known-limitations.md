@@ -22,7 +22,9 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
 - **Protocols that are not HTTP.** MQTT or XMPP over TLS on a redirected port reaches an HTTP
   proxy that cannot carry it. That feature of the app stops working while the redirect is on.
 - **Connections without a server name.** No SNI means an invisible proxy cannot route the TLS
-  connection, and `real_chain` has no host to fetch for.
+  connection, and `real_chain` has no host to fetch for. An app that connects to a bare IP address
+  does this: the proxy's certificate cannot name that address, so the app's own host name check may
+  close the connection although the trust check passed.
 
 ## What `real_chain` changes outside the app
 

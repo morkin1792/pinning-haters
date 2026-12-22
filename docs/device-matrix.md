@@ -75,6 +75,7 @@ release, so the module's own releases stay the default download. The APK files a
 | `dart_post_handshake`, `dart_bad_cert_callback` | Flutter: pinning written in Dart, both recipes |
 | `unity_system_trust`, `unity_cert_handler` | Unity's `UnityWebRequest`: trust from the system CA folder, and a C# `CertificateHandler` pin |
 | `dotnet_system_trust`, `dotnet_callback`, `dotnet_sslstream`, `dotnet_servicepoint` | .NET's own networking in a Unity game, with each kind of validation callback |
+| `unity_ca_mounted` | not a request: whether `trust_proxy_ca` really mounted the proxy's CA for the game. `unity_system_trust` alone passes either way when the phone's system store already holds that CA |
 | `csharp_tls_bouncycastle` | TLS written in C# (some Unity HTTP plugins): a known gap, expected to fail |
 
 ## Pending checks
@@ -95,40 +96,52 @@ named app) settles.
 | Embedded Cronet 143 and later | The fixture uses Cronet 119. A reviewer reports Chromium switching to its own root store and verifier; WebView 157 on the K20 still goes through the patched Java verifier. Build the fixture with a current Cronet. |
 | OkHttp 5.x | The rows and the message anchor match 5.x names in the fixture; no 5.x app tested. |
 | Android 16 and 17 certificate transparency | The wrap overrides the rejection and the real chain carries real embedded SCTs; not seen on 16/17. |
-| `unity_il2cpp` .NET part (`dotnet_system_trust`, `dotnet_callback`, `dotnet_sslstream`, `dotnet_servicepoint`) | Built and host-tested, not run on a device yet (the phone was away). Fixture v2 (`unityapp-v2.apk`) carries all seven Unity checks, including `csharp_tls_bouncycastle`, the known gap, expected to fail. The table address decoder matches the libil2cpp of Unity 6000.7 (two builds) and 2021.3 (a game); the table layout matches Unity 6000.7's generated marshaling struct. To settle: both fixture rows pass with the surface on, `dotnet_callback` fails with it off. Also open: whether libunity's own `UnityWebRequest` registers through the same table (then `unity_system_trust` passes with the CA hidden and `trust_proxy_ca` off, and Unity games would not need the mount). |
 | `unity_il2cpp` on other Unity versions | Verified with Unity 6000.7 (fixture) and 2021.3 (a game). The patch relies on `MethodInfo.methodPointer` being the first field and on libunity invoking `ValidateCertificateNative` through it. The 2021.3 game was patched and kept running; whether it pins through a handler is unknown. |
 | `trust_proxy_ca` on Android 14+ (CA folder inside the Conscrypt APEX) and on KernelSU/Magisk | Verified on Android 11, APatch: the APEX folder does not exist there, and the mount and relabel ran in APatch's root domain. |
 | `android.net.http.HttpEngine` (Android 14+) | Not covered by any patch: its verifier is part of the system. Needs a design, not a test. |
 
 ## Results
 
-## Redmi K20, Android 11 (API 30), APatch + Zygisk Next, 2026-12-18
+## Redmi K20, Android 11 (API 30), APatch + Zygisk Next, 2026-12-22
 
-Direct internet from the phone: **no** (the Wi-Fi it was on passed ping but no TCP data that day).
-Proxy: Burp, invisible listener. Real chains fetched through a plain HTTP proxy (`--fetch-proxy`).
+Direct internet from the phone: yes. Proxy: Burp, invisible listener. Real chains fetched directly.
+Burp's own upstream was down during this run, so the two proxied columns were answered by its error
+page: they show the TLS verdicts, not a real server's answers.
 
 | check | untargeted | targeted | proxy | proxy+real_chain |
 |---|---|---|---|---|
-| `custom_trustmanager` | pending | pending | PASS | PASS |
-| `nsc_pins` | pending | pending | PASS | PASS |
-| `okhttp_pinner` | pending | pending | PASS | PASS |
-| `okhttp_real_pins` | pending | pending | PASS | PASS |
-| `untrusted_chain` | pending | pending | PASS | PASS |
-| `post_handshake_digest` | pending | pending | FAIL | PASS |
-| `static_openssl` | pending | pending | PASS | PASS |
-| `dynamic_openssl` | pending | pending | FAIL | PASS |
-| `cronet_pins` | pending | pending | PASS | PASS |
-| `client_cert` | pending | pending | PASS | PASS |
-| `client_cert_keystore` | pending | pending | PASS | PASS |
-| `webview` | pending | pending | PASS | PASS |
-| `dart_post_handshake` | pending | pending | FAIL | PASS |
-| `dart_bad_cert_callback` | pending | pending | PASS | PASS |
+| `custom_trustmanager` | FAIL | PASS | PASS | PASS |
+| `nsc_pins` | FAIL | PASS | PASS | PASS |
+| `okhttp_pinner` | FAIL | PASS | PASS | PASS |
+| `okhttp_real_pins` | PASS | PASS | PASS | PASS |
+| `untrusted_chain` | FAIL | PASS | PASS | PASS |
+| `post_handshake_digest` | FAIL | PASS | FAIL | PASS |
+| `static_openssl` | FAIL | PASS | PASS | PASS |
+| `dynamic_openssl` | FAIL | PASS | FAIL | PASS |
+| `cronet_pins` | FAIL | PASS | PASS | PASS |
+| `client_cert` | PASS | PASS | PASS | PASS |
+| `client_cert_keystore` | PASS | PASS | PASS | PASS |
+| `webview` | FAIL | PASS | PASS | PASS |
+| `dart_post_handshake` | PASS | PASS | FAIL | PASS |
+| `dart_bad_cert_callback` | PASS | PASS | PASS | PASS |
+| `unity_system_trust` | PASS | PASS | PASS | PASS |
+| `unity_cert_handler` | FAIL | PASS | PASS | PASS |
+| `unity_ca_mounted` | FAIL | PASS | PASS | PASS |
+| `dotnet_system_trust` | PASS | PASS | PASS | PASS |
+| `dotnet_callback` | FAIL | PASS | PASS | PASS |
+| `dotnet_sslstream` | FAIL | PASS | PASS | PASS |
+| `dotnet_servicepoint` | FAIL | PASS | PASS | PASS |
+| `csharp_tls_bouncycastle` | FAIL | FAIL | FAIL | FAIL |
 
-Every cell that ran matches the expectation: the three FAILs in `proxy` are the hand-written pin
-checks seeing the proxy's certificates, which is what `real_chain` then fixes. `untargeted` and
-`targeted` need the phone to reach the internet itself and are owed. Seen separately on this phone:
-untargeted through the proxy, `cronet_pins` FAILs with `ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN` and the
-trust checks FAIL; with DEX patching off, `okhttp_real_pins` passes on the real chain alone.
+Every cell matches the expectation. The three FAILs in `proxy` that `proxy+real_chain` turns into
+PASS are hand-written pin checks seeing the proxy's certificates. `csharp_tls_bouncycastle` is the
+known gap.
+
+Seen separately on this phone: untargeted through the proxy, `cronet_pins` FAILs with
+`ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN` and the trust checks FAIL; with DEX patching off,
+`okhttp_real_pins` passes on the real chain alone. With the proxy's CA hidden from the system store,
+the Unity and .NET checks still pass; without the mount as well, only `unity_system_trust` fails
+(`csharp_tls_bouncycastle` aside), so Unity's own `UnityWebRequest` does need `trust_proxy_ca`.
 
 Also verified here by hand: the minified build of the test app (`MINIFY=1`) passes `okhttp_pinner`
 through the string anchor; a request to a `redirect_ports` port reaches the proxy; the exported

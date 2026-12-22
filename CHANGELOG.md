@@ -23,8 +23,9 @@ All notable changes to pinning-haters are recorded here. The format follows
   the proxy. One entry of the UnityTls function table libunity hands the runtime,
   `unitytls_tlsctx_set_x509verify_callback`, is wrapped so every connection registers a verify
   callback that answers success. The table is found by decoding the store in
-  `il2cpp_unity_install_unitytls_interface` and checked entry by entry before the swap. Host-tested;
-  the device run is pending. Fixture: `dotnet_system_trust`, `dotnet_callback`.
+  `il2cpp_unity_install_unitytls_interface` and checked entry by entry before the swap. Verified
+  on Android 11 with Unity 6000.7: the pinned checks fail with the surface off and pass with it on.
+  Fixture: `dotnet_system_trust`, `dotnet_callback`, `dotnet_sslstream`, `dotnet_servicepoint`.
 - Unity IL2CPP games: C# pinning through a `CertificateHandler` is turned off (`unity_il2cpp`, surface
   `foreign_runtime`, now on by default and in the WebUI as "Game engines"). Every handler's verdict
   goes through one method of the base class, `ValidateCertificateNative`; its code pointer in the
@@ -51,6 +52,7 @@ All notable changes to pinning-haters are recorded here. The format follows
 - `tools/device_matrix.py`: runs the fixture apps through every configuration on a phone and
   compares each verdict with the expectation. `docs/device-matrix.md` has the procedure and the
   results per device; `docs/tradeoffs.md` says in plain language what each option gives and costs.
+  Both tools say so when the proxy answers with its own error page instead of the real site.
 - `okhttp_pinner` in minified apps: when `okhttp3.CertificatePinner` has lost its name, the check
   is found by the failure message it builds and patched the same way (`AnchorTarget`). Verified
   on Android 11 with an R8-minified build of the test app (`MINIFY=1 tests/test-app/build_manual.sh`).
