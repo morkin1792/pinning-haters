@@ -76,7 +76,7 @@ release, so the module's own releases stay the default download. The APK files a
 | `unity_system_trust`, `unity_cert_handler` | Unity's `UnityWebRequest`: trust from the system CA folder, and a C# `CertificateHandler` pin |
 | `dotnet_system_trust`, `dotnet_callback`, `dotnet_sslstream`, `dotnet_servicepoint` | .NET's own networking in a Unity game, with each kind of validation callback |
 | `unity_ca_mounted` | not a request: whether `trust_proxy_ca` really mounted the proxy's CA for the game. `unity_system_trust` alone passes either way when the phone's system store already holds that CA |
-| `csharp_tls_bouncycastle` | TLS written in C# (some Unity HTTP plugins): a known gap, expected to fail |
+| `csharp_tls_bouncycastle` | TLS written in C# (BouncyCastle, as some Unity HTTP plugins ship it) with a pin in `NotifyServerCertificate` |
 
 ## Pending checks
 
@@ -96,6 +96,7 @@ named app) settles.
 | Embedded Cronet 143 and later | The fixture uses Cronet 119. A reviewer reports Chromium switching to its own root store and verifier; WebView 157 on the K20 still goes through the patched Java verifier. Build the fixture with a current Cronet. |
 | OkHttp 5.x | The rows and the message anchor match 5.x names in the fixture; no 5.x app tested. |
 | Android 16 and 17 certificate transparency | The wrap overrides the rejection and the real chain carries real embedded SCTs; not seen on 16/17. |
+| `unity_il2cpp`, C# TLS in a real game | Verified with the fixture. One game with such a library is patched and keeps running, but its own C# TLS client was not seen connecting. |
 | `unity_il2cpp` on other Unity versions | Verified with Unity 6000.7 (fixture) and 2021.3 (a game). The patch relies on `MethodInfo.methodPointer` being the first field and on libunity invoking `ValidateCertificateNative` through it. The 2021.3 game was patched and kept running; whether it pins through a handler is unknown. |
 | `trust_proxy_ca` on Android 14+ (CA folder inside the Conscrypt APEX) and on KernelSU/Magisk | Verified on Android 11, APatch: the APEX folder does not exist there, and the mount and relabel ran in APatch's root domain. |
 | `android.net.http.HttpEngine` (Android 14+) | Not covered by any patch: its verifier is part of the system. Needs a design, not a test. |
@@ -105,8 +106,6 @@ named app) settles.
 ## Redmi K20, Android 11 (API 30), APatch + Zygisk Next, 2026-12-22
 
 Direct internet from the phone: yes. Proxy: Burp, invisible listener. Real chains fetched directly.
-Burp's own upstream was down during this run, so the two proxied columns were answered by its error
-page: they show the TLS verdicts, not a real server's answers.
 
 | check | untargeted | targeted | proxy | proxy+real_chain |
 |---|---|---|---|---|
@@ -131,17 +130,15 @@ page: they show the TLS verdicts, not a real server's answers.
 | `dotnet_callback` | FAIL | PASS | PASS | PASS |
 | `dotnet_sslstream` | FAIL | PASS | PASS | PASS |
 | `dotnet_servicepoint` | FAIL | PASS | PASS | PASS |
-| `csharp_tls_bouncycastle` | FAIL | FAIL | FAIL | FAIL |
+| `csharp_tls_bouncycastle` | FAIL | PASS | PASS | PASS |
 
 Every cell matches the expectation. The three FAILs in `proxy` that `proxy+real_chain` turns into
-PASS are hand-written pin checks seeing the proxy's certificates. `csharp_tls_bouncycastle` is the
-known gap.
+PASS are hand-written pin checks seeing the proxy's certificates.
 
 Seen separately on this phone: untargeted through the proxy, `cronet_pins` FAILs with
 `ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN` and the trust checks FAIL; with DEX patching off,
 `okhttp_real_pins` passes on the real chain alone. With the proxy's CA hidden from the system store,
-the Unity and .NET checks still pass; without the mount as well, only `unity_system_trust` fails
-(`csharp_tls_bouncycastle` aside), so Unity's own `UnityWebRequest` does need `trust_proxy_ca`.
+the Unity and .NET checks still pass; without the mount as well, only `unity_system_trust` fails, so Unity's own `UnityWebRequest` does need `trust_proxy_ca`.
 
 Also verified here by hand: the minified build of the test app (`MINIFY=1`) passes `okhttp_pinner`
 through the string anchor; a request to a `redirect_ports` port reaches the proxy; the exported

@@ -11,6 +11,8 @@
 #include <elf.h>
 #include <link.h>
 #include <pthread.h>
+#include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "../log/log.h"
@@ -19,10 +21,8 @@ namespace ph::unity_il2cpp {
 
 namespace {
 
-struct Api {
+struct Api : Reflection {
     void* (*get_corlib)();
-    void** (*domain_get_assemblies)(const void* domain, size_t* size);
-    void* (*assembly_get_image)(const void* assembly);
     void* (*class_from_name)(const void* image, const char* ns, const char* name);
     void* (*class_get_method_from_name)(void* klass, const char* name, int argc);
     const void* install_unitytls_interface;
@@ -62,11 +62,14 @@ void set_verify_hook(void* ctx, VerifyCallback, void* user_data, void* error_sta
 
 void* interface_static(const void* install) {
     if (!install) return nullptr;
+    constexpr uint32_t kBtiC = 0xd503245f;  // builds with branch protection start both functions with it
     auto* code = static_cast<const uint32_t*>(install);
+    if (code[0] == kBtiC) code++;
     if ((code[0] & 0xfc000000u) == 0x14000000u) {  // B: the export is a thunk
         int64_t imm = code[0] & 0x03ffffffu;
         if (imm & 0x02000000) imm -= 0x04000000;
         code = reinterpret_cast<const uint32_t*>(reinterpret_cast<uintptr_t>(code) + imm * 4);
+        if (code[0] == kBtiC) code++;
     }
     const uint32_t adrp = code[0], str = code[1], ret = code[2];
     if ((adrp & 0x9f000000u) != 0x90000000u || (str & 0xffc0001fu) != 0xf9000000u || ret != 0xd65f03c0u ||
@@ -126,6 +129,113 @@ void patch_dotnet_tls(const Api& api) {
     PH_LOGI("[unity_il2cpp] .NET TLS (HttpClient, HttpWebRequest, SslStream) now accepts every certificate");
 }
 
+// ---- TLS written in C# --------------------------------------------------------------------------
+//
+// NotifyServerCertificate is only ever called through the TlsAuthentication interface, so through the
+// implementing class's vtable. The runtime fills that vtable when the class is first used, copying
+// the code pointers of its MethodInfos: swapping those before the game's code runs is enough, and
+// the wrapper receives the MethodInfo it stands for. The original runs from a copy of the MethodInfo
+// taken before the swap, through il2cpp_runtime_invoke, which catches the C# exception.
+constexpr size_t kMethodInfoWords = 11;  // sizeof(MethodInfo) in current runtimes; older ones are smaller
+constexpr int kMaxVerdicts = 32;
+
+struct Verdict {
+    const void* method;
+    void* original[kMethodInfoWords];
+};
+Verdict g_verdicts[kMaxVerdicts];
+int g_verdict_count = 0;
+decltype(Reflection::runtime_invoke) g_runtime_invoke = nullptr;
+
+void notify_server_certificate(void* self, void* certificate, const void* method) {
+    const int count = __atomic_load_n(&g_verdict_count, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < count; i++) {
+        if (g_verdicts[i].method != method) continue;
+        void* params[] = {certificate};
+        void* thrown = nullptr;
+        g_runtime_invoke(g_verdicts[i].original, self, params, &thrown);
+        if (thrown) PH_LOGI("[unity_il2cpp] a TLS client written in C# refused the certificate; overridden");
+        return;
+    }
+}
+
+// Declared by the class itself or by a class it extends.
+bool implements_tls_authentication(const Reflection& api, void* klass) {
+    for (; klass; klass = api.class_get_parent(klass)) {
+        void* iter = nullptr;
+        while (void* iface = api.class_get_interfaces(klass, &iter))
+            if (strcmp(api.class_get_name(iface), "TlsAuthentication") == 0) return true;
+    }
+    return false;
+}
+
+// "NotifyServerCertificate", or "<interface>.NotifyServerCertificate" for an explicit implementation.
+bool is_verdict(const char* name) {
+    const char* dot = strrchr(name, '.');
+    return strcmp(dot ? dot + 1 : name, "NotifyServerCertificate") == 0;
+}
+
+template <typename F>
+void each_class(const Reflection& api, F&& visit) {
+    size_t assemblies = 0;
+    void** list = api.domain_get_assemblies(nullptr, &assemblies);
+    for (size_t a = 0; a < assemblies; a++) {
+        const void* image = api.assembly_get_image(list[a]);
+        const size_t classes = api.image_get_class_count(image);
+        for (size_t i = 0; i < classes; i++)
+            if (void* klass = api.image_get_class(image, i)) visit(klass);
+    }
+}
+
+}  // namespace
+
+int patch_csharp_tls(const Reflection& api) {
+    // Names first: most games have no such library, and names cost far less than interface lists.
+    size_t classes = 0;
+    void* found = nullptr;
+    each_class(api, [&](void* klass) {
+        classes++;
+        if (!found && strcmp(api.class_get_name(klass), "TlsAuthentication") == 0) found = klass;
+    });
+    if (!found) {
+        PH_LOGI("[unity_il2cpp] no TLS written in C# among %zu classes", classes);
+        return 0;
+    }
+    g_runtime_invoke = api.runtime_invoke;
+    int patched = 0;
+    each_class(api, [&](void* klass) {
+        if (!implements_tls_authentication(api, klass)) return;
+        void* iter = nullptr;
+        while (void* method = api.class_get_methods(klass, &iter)) {
+            void** info = static_cast<void**>(method);
+            // An abstract method has no code; the class that overrides it is visited too.
+            if (!info[0] || api.method_get_param_count(method) != 1 || !is_verdict(api.method_get_name(method))) continue;
+            if (g_verdict_count == kMaxVerdicts) {
+                PH_LOGW("[unity_il2cpp] more than %d C# TLS verdicts; %s left alone", kMaxVerdicts, api.class_get_name(klass));
+                return;
+            }
+            Verdict& v = g_verdicts[g_verdict_count];
+            v.method = method;
+            memcpy(v.original, info, sizeof(v.original));
+            __atomic_store_n(&g_verdict_count, g_verdict_count + 1, __ATOMIC_RELEASE);
+            void* const code = info[0];
+            void* const wrapper = reinterpret_cast<void*>(&notify_server_certificate);
+            // In newer runtimes the second word is virtualMethodPointer, the one vtables copy; for a
+            // class it equals the first. In older ones it is the invoker and stays.
+            if (info[1] == code) __atomic_store_n(&info[1], wrapper, __ATOMIC_RELEASE);
+            __atomic_store_n(&info[0], wrapper, __ATOMIC_RELEASE);
+            patched++;
+            if (api.class_is_inited && api.class_is_inited(klass))
+                PH_LOGW("[unity_il2cpp] %s was in use before the patch; its certificate check may still run", api.class_get_name(klass));
+        }
+    });
+    PH_LOGI("[unity_il2cpp] TLS written in C#: %d certificate check%s overridden (%zu classes searched)", patched,
+            patched == 1 ? "" : "s", classes);
+    return patched;
+}
+
+namespace {
+
 // The handler's verdict, for every CertificateHandler: (this, certificateData, method) -> bool.
 bool accept_certificate(void*, void*, const void*) { return true; }
 
@@ -163,6 +273,19 @@ void* patch_when_ready(void* arg) {
         PH_LOGI("[unity_il2cpp] CertificateHandler.ValidateCertificateNative now accepts every certificate (%d ms after load)",
                 waited_ms);
     }
+    // Before the .NET part, which may wait for libunity: this one must win against the game's own code.
+    if (api.image_get_class_count && api.image_get_class && api.class_get_name && api.class_get_parent &&
+        api.class_get_interfaces && api.class_get_methods && api.method_get_name && api.method_get_param_count &&
+        api.runtime_invoke) {
+        timespec from{}, to{};
+        clock_gettime(CLOCK_MONOTONIC, &from);
+        patch_csharp_tls(api);
+        clock_gettime(CLOCK_MONOTONIC, &to);
+        PH_LOGD("[unity_il2cpp] class search took %ld ms",
+                static_cast<long>((to.tv_sec - from.tv_sec) * 1000 + (to.tv_nsec - from.tv_nsec) / 1000000));
+    } else {
+        PH_LOGW("[unity_il2cpp] the runtime does not export its reflection API; TLS written in C# not patched");
+    }
     patch_dotnet_tls(api);
     return nullptr;
 }
@@ -177,6 +300,16 @@ PatternResult install(const got::Library& lib) {
     EXPORT(assembly_get_image, "il2cpp_assembly_get_image");
     EXPORT(class_from_name, "il2cpp_class_from_name");
     EXPORT(class_get_method_from_name, "il2cpp_class_get_method_from_name");
+    EXPORT(image_get_class_count, "il2cpp_image_get_class_count");
+    EXPORT(image_get_class, "il2cpp_image_get_class");
+    EXPORT(class_get_name, "il2cpp_class_get_name");
+    EXPORT(class_get_parent, "il2cpp_class_get_parent");
+    EXPORT(class_get_interfaces, "il2cpp_class_get_interfaces");
+    EXPORT(class_get_methods, "il2cpp_class_get_methods");
+    EXPORT(method_get_name, "il2cpp_method_get_name");
+    EXPORT(method_get_param_count, "il2cpp_method_get_param_count");
+    EXPORT(runtime_invoke, "il2cpp_runtime_invoke");
+    EXPORT(class_is_inited, "il2cpp_class_is_inited");
     api->install_unitytls_interface = reinterpret_cast<const void*>(got::find_export(lib, "il2cpp_unity_install_unitytls_interface"));
 #undef EXPORT
     if (!api->get_corlib || !api->domain_get_assemblies || !api->assembly_get_image || !api->class_from_name ||

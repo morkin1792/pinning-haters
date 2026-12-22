@@ -74,8 +74,7 @@ EXPECT = {
     "dotnet_callback":       (F, P, P, P),
     "dotnet_sslstream":      (F, P, P, P),
     "dotnet_servicepoint":   (F, P, P, P),
-    # Known gap (docs/backlog.md): TLS written in C# never reaches anything the module patches.
-    "csharp_tls_bouncycastle": (F, F, F, F),
+    "csharp_tls_bouncycastle": (F, P, P, P),
 }
 SCENARIOS = ["untargeted", "targeted", "proxy", "proxy+real_chain"]
 NEEDS_DIRECT = {"untargeted", "targeted", "proxy+real_chain"}

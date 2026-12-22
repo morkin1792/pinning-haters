@@ -18,12 +18,18 @@ All notable changes to pinning-haters are recorded here. The format follows
   (`tests/test-app/mtls/serve.sh`). Verified on Android 11.
 - WebUI: a hint, with a one-tap fix, when a targeted app can open web logins in a browser that is
   not targeted; a switch for the client-certificate export.
+- Unity IL2CPP games, TLS written in C# (BouncyCastle, which some HTTP plugins ship): the app's
+  verdict, `TlsAuthentication.NotifyServerCertificate`, still runs but can no longer refuse. Its
+  implementations are found by walking the classes through libil2cpp's exported reflection API,
+  whatever namespace the library was moved to. Verified on Android 11 with Unity 6000.7
+  (`csharp_tls_bouncycastle`: fails untargeted, passes targeted and through the proxy); the search
+  took 19 ms for 12,761 classes.
 - Unity IL2CPP games, .NET's own TLS: `HttpClient`, `HttpWebRequest` and `SslStream` connections
   (system trust, `ServicePointManager` and `ServerCertificateCustomValidationCallback` pins) accept
   the proxy. One entry of the UnityTls function table libunity hands the runtime,
   `unitytls_tlsctx_set_x509verify_callback`, is wrapped so every connection registers a verify
   callback that answers success. The table is found by decoding the store in
-  `il2cpp_unity_install_unitytls_interface` and checked entry by entry before the swap. Verified
+  `il2cpp_unity_install_unitytls_interface` (also in libraries built with branch protection) and checked entry by entry before the swap. Verified
   on Android 11 with Unity 6000.7: the pinned checks fail with the surface off and pass with it on.
   Fixture: `dotnet_system_trust`, `dotnet_callback`, `dotnet_sslstream`, `dotnet_servicepoint`.
 - Unity IL2CPP games: C# pinning through a `CertificateHandler` is turned off (`unity_il2cpp`, surface

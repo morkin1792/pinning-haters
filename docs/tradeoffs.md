@@ -23,7 +23,7 @@ does not look.
 | Client certificate (`export_client_cert`) | For servers that demand a certificate from the app (mutual TLS): the app's certificate and private key are saved so you can load them into your proxy. | A private key is written to a root-only folder on the phone. It only works when the key is ordinary app data; a key kept in the phone's secure hardware cannot be copied by anything. |
 | Logs (`log.enabled`) | A per-launch report of what was found and what was patched, and the reason when something was not. | One extra file handle inside the app while it runs, and files on the phone (root-only). |
 | Relaxed host names (`relax_hostname_verification`) | A proxy certificate with the wrong name is accepted. | Rarely needed. Two more patched methods. |
-| Unity games' own pinning (`foreign_runtime`, on) | A Unity game that pins in C#, with a `CertificateHandler` or with .NET's `HttpClient`/`ServicePointManager` callbacks, accepts the proxy. | Every such handler in that game accepts any certificate, the same as every other pin the module turns off. A short-lived thread waits for Unity's runtime to start (under a second), makes the change and exits. |
+| Unity games' own pinning (`foreign_runtime`, on) | A Unity game that pins in C#, with a `CertificateHandler`, with .NET's `HttpClient`/`ServicePointManager` callbacks or in BouncyCastle's TLS, accepts the proxy. | Every such check in that game accepts any certificate, the same as every other pin the module turns off. A short-lived thread waits for Unity's runtime to start (under a second), makes the change and exits. |
 
 ## What no option here does
 

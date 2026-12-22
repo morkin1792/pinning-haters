@@ -71,10 +71,8 @@ Magisk has no module pages, so there you write the same choices to
 - **Beat every protection.** An app with its own tamper detection can still notice the module or
   refuse to run. The default mode is quiet, not invisible; [docs/threat-model.md](docs/threat-model.md)
   says what detects it.
-- **Reach every runtime.** Pinning written in Dart or Mono code, Unity pinning outside a
-  `CertificateHandler`, and checks backed by
-  hardware, are out of reach today. The full list is in
-  [docs/known-limitations.md](docs/known-limitations.md).
+- **Reach every runtime.** Pinning in Mono, Go or Rust code, and checks backed by hardware, are
+  out of reach today. The full list is in [docs/known-limitations.md](docs/known-limitations.md).
 
 ## Check that it worked
 

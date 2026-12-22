@@ -8,6 +8,9 @@
 // see <https://www.gnu.org/licenses/> for details.
 #pragma once
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include "../got/got_hook.h"
 #include "../hooks/targets.h"
 
@@ -28,5 +31,28 @@ PatternResult install(const got::Library& lib);
 // Exposed for the host test: the address of the static that il2cpp_unity_install_unitytls_interface
 // (at `install`, possibly a `b` thunk) stores its argument in, or nullptr for any other code shape.
 void* interface_static(const void* install);
+
+// libil2cpp's exported reflection API, as far as the search below uses it.
+struct Reflection {
+    void** (*domain_get_assemblies)(const void* domain, size_t* size);
+    void* (*assembly_get_image)(const void* assembly);
+    size_t (*image_get_class_count)(const void* image);
+    void* (*image_get_class)(const void* image, size_t index);
+    const char* (*class_get_name)(void* klass);
+    void* (*class_get_parent)(void* klass);
+    void* (*class_get_interfaces)(void* klass, void** iter);
+    void* (*class_get_methods)(void* klass, void** iter);
+    const char* (*method_get_name)(const void* method);
+    uint32_t (*method_get_param_count)(const void* method);
+    void* (*runtime_invoke)(const void* method, void* obj, void** params, void** exc);
+    bool (*class_is_inited)(const void* klass);  // may be null
+};
+
+// TLS written in C# (BouncyCastle, under any namespace a plugin moved it to). Such a client has no
+// verdict of its own: it hands the server's certificate to the app's
+// TlsAuthentication.NotifyServerCertificate, which refuses by throwing. Every implementation gets a
+// wrapper that runs the original and drops what it throws, so whatever else it does still happens.
+// Returns how many implementations were wrapped. Exposed for the host test.
+int patch_csharp_tls(const Reflection& api);
 
 }  // namespace ph::unity_il2cpp

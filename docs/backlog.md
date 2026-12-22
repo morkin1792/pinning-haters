@@ -119,9 +119,6 @@ roots), then a phone that has them.
 Three other models were asked what the design misses. What survived checking against the code and
 the device, beyond what is already covered or listed above:
 
-- **Unity `CertificateHandler`** (C# compiled into `libil2cpp.so`): pinning in managed code. The
-  data-only route is the method pointer in IL2CPP's metadata for every override of
-  `ValidateCertificate`; finding them without symbols is the work.
 - **TLS written in Java** (BouncyCastle JSSE, OpenJSSE): the handshake never reaches BoringSSL, so
   neither the wrap nor the real chain applies. Rare on Android.
 - **libcurl and OpenSSL linked statically into one library**: curl's own pinned-public-key check calls

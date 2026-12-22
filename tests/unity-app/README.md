@@ -13,7 +13,7 @@ server renews its certificate.
 | `dotnet_callback` | `HttpClient` with `ServerCertificateCustomValidationCallback` | `unity_il2cpp` (.NET part) |
 | `dotnet_sslstream` | raw `SslStream` with a `RemoteCertificateValidationCallback` | `unity_il2cpp` (.NET part) |
 | `dotnet_servicepoint` | `HttpWebRequest` with `ServicePointManager.ServerCertificateValidationCallback` | `unity_il2cpp` (.NET part) |
-| `csharp_tls_bouncycastle` | TLS written in C# (BouncyCastle), as some HTTP plugins ship it | nothing yet: a known gap, expected to fail everywhere |
+| `csharp_tls_bouncycastle` | TLS written in C# (BouncyCastle), as some HTTP plugins ship it | `unity_il2cpp` (C# TLS part) |
 
 The host is example.org unless the launch intent says otherwise:
 `adb shell am start -n dev.pinninghaters.unityapp/com.unity3d.player.UnityPlayerGameActivity --es host <name>`.
