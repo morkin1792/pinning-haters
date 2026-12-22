@@ -48,8 +48,8 @@ look.
 | Our `.so` mapped in the process | Walk `/proc/self/maps` for the path, or look for anonymous executable regions. | The path is gone: the module re-maps its own pages anonymously after hooking (`hide.self_remap`), and the host's library the same way. Anonymous regions remain (two executable: ours and the host's), and a `dl_iterate_phdr` walk still names us on hosts that load modules through bionic (not Zygisk Next, which uses its own linker). |
 | The `TrustManager` threw, but the connection succeeded anyway | A `TrustManager` that records its own rejection and later checks that the socket was torn down would notice the contradiction. | Consequence of wrapping rather than replacing. Replacing would remove this signal and add a louder one ("my `TrustManager` was never called"). A library that sends the rejection off-device (TrustKit's pin-failure report) is silenced separately (`pin_reporting`). |
 | Module library path in `/proc/self/maps` (host-dependent) | Walk maps for paths under `/data/adb/modules`. On the Redmi K20 with Zygisk Next 1.4.5 a generic detector app reported `Found Injection` only while the module targeted it; untargeted, the same device showed every other environment finding (Magisk, LSPosed, mounts) but not that one. | Hidden since 2026-12-19: the host's library (the one that calls into the module, under `/data/adb/`) is re-mapped anonymously with ours. Measured on that K20: a game whose anti-cheat ended the process about 25 s after launch whenever the module was loaded (even with every hook off) runs once the host's library is anonymous, and a banking app with a commercial RASP that used to close itself stays open. |
-| Redirected traffic (only for a package with `redirect` set) | Nothing in-process: no hook, and `getpeername` returns the real server. Behavioural probes work: a TCP connection to an address that cannot exist succeeds, HTTP/3 never connects, IPv6 80 and 443 are refused, and the peer's certificate is the proxy's. | Primitive 2 (root-side, outside the process). Off by default. Quieter than the system proxy setting or a VPN, both of which an app reads through ordinary APIs. |
-| `real_chain` (on by default for targeted packages; `real_chain: false` turns it off) | In-process: one more pipe descriptor, in a library with a static BoringSSL one more swapped pointer in the same RELRO table, and the session's certificates do not match the key the handshake was signed with (no Java API exposes that key). Off-device: the server sees a second handshake per host from the device, with the platform BoringSSL's ClientHello. | Primitive 3 (one more `libjavacrypto.so` slot). Off by default. It removes the "the `TrustManager` threw, but the connection succeeded" signal for pinned hosts: their `TrustManager`s now accept. |
+| Redirected traffic (only for a package with `redirect` set) | Nothing in-process: no hook, and `getpeername` returns the real server. Behavioural probes work: a TCP connection to an address that cannot exist succeeds, every connection opens almost instantly however far the server is, HTTP/3 never connects, IPv6 80 and 443 are refused, and with `real_chain` off the peer's certificate is the proxy's. The relay is one listening TCP port per redirected app, on a random address inside 127.0.0.0/8: an app that tries every port of `127.0.0.1` finds nothing, one that tries to *bind* every port on all addresses sees one more in use, as it would for any other app's local server. Connecting to it directly gets a closed connection. The segment size it announces is Ethernet's, not loopback's. | Primitive 2 (root-side, outside the process). Off by default. Quieter than the system proxy setting or a VPN, both of which an app reads through ordinary APIs. |
+| `real_chain` (on by default for targeted packages; `real_chain: false` turns it off) | In-process: one more pipe descriptor, in a library with a static BoringSSL one more swapped pointer in the same RELRO table, and the session's certificates do not match the key the handshake was signed with (no Java API exposes that key). Off-device: the server sees a second handshake per host from the device, with the platform BoringSSL's ClientHello. | Primitive 3 (one more `libjavacrypto.so` slot). It removes the "the `TrustManager` threw, but the connection succeeded" signal for pinned hosts: their `TrustManager`s now accept. |
 | Hooked `__loader_dlopen` / `__loader_android_dlopen_ext` (two `libdl.so` slots) returning normally | Nothing in-process; the slot rewrite above is the only trace. A protection SDK that verifies its *own* `.got.plt` finds nothing: no app-private slot is written for this edge. | |
 
 What is **not** exposed at `max`: no modified executable bytes in any library, so text-segment
@@ -71,10 +71,11 @@ hooking framework) find nothing; no additional threads; no RWX pages; no new map
   `svc`. Reaching that needs a kernel-module companion and is a documented boundary.
 - **Processes not in `packages`**, including `system_server`: never touched. There is no denylist
   mode because it would mean hooks in every process.
-- **Network**: the module never makes a request. `update.json` is fetched only by the host module
-  manager when it checks for updates, and only to display a notice. The optional `redirect` key
-  changes where a targeted app's own port-80 and port-443 traffic goes (to the address the user wrote) and
-  nothing else.
+- **Network**: nothing goes to a server of ours or anybody's analytics. For a targeted app the
+  companion opens two kinds of connection, both to places the app or the user chose: one TLS handshake
+  per server the app uses, to read its certificates (`real_chain`), and, with `redirect`, the app's own
+  traffic to the proxy the user wrote down. `update.json` is fetched only by the host module manager
+  when it checks for updates, and only to display a notice.
 
 ## Privacy posture
 
@@ -82,7 +83,8 @@ hooking framework) find nothing; no additional threads; no RWX pages; no new map
   to `/sdcard`, and is read only by the companion. An app with storage permission cannot learn
   whether it is on the list.
 - Logs are root-only, off by default, contain the Android version, resolved contracts, tier and
-  coverage lines, and nothing from the app's traffic. They rotate after 7 days or 100 MB.
+  coverage lines, and nothing from inside the app's traffic. With `redirect`, `companion.log` names
+  the hosts the app connected to and how many bytes went each way. They rotate after 7 days or 100 MB.
 - No telemetry, no analytics, no remote endpoint. "Telemetry" and "logging" are the same local file.
 
 ## Residual risk for the user

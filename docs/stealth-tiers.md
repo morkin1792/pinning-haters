@@ -85,8 +85,8 @@ Nothing louder is installed. When the inline backend ships, raising the tier wil
 those entries without any change to the configuration format.
 
 Flutter note for testing: `dart:io` ignores the Android HTTP proxy setting and user-installed CAs.
-To see Flutter traffic in an interception proxy, redirect the app's TCP 80 and 443 to an invisible-proxy
-listener with the per-package `redirect` key (`docs/reference.md`). The redirect is a firewall rule
+To see Flutter traffic in an interception proxy, send the app's TCP 80 and 443 to it
+with the per-package `redirect` key (`docs/reference.md`). The redirect is a firewall rule
 installed by the root companion, outside the process, so it is available at every tier and changes
 nothing a tier describes.
 

@@ -27,7 +27,11 @@ add_executable(test_unity_il2cpp host/test_unity_il2cpp.cpp ${JNI}/tls/unity_il2
 target_include_directories(test_unity_il2cpp PRIVATE ${JNI})
 target_link_libraries(test_unity_il2cpp PRIVATE pthread)
 
-foreach(t test_dex_patcher test_got test_config test_boringssl_table test_self_remap test_unity_il2cpp)
+add_executable(test_relay host/test_relay.cpp ${JNI}/companion_relay.cpp ${JNI}/companion_net.cpp)
+target_include_directories(test_relay PRIVATE ${JNI})
+target_link_libraries(test_relay PRIVATE pthread)
+
+foreach(t test_dex_patcher test_got test_config test_boringssl_table test_self_remap test_unity_il2cpp test_relay)
     target_compile_options(${t} PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer -g)
     target_link_options(${t} PRIVATE -fsanitize=address,undefined)
 endforeach()

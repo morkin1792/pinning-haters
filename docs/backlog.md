@@ -123,8 +123,8 @@ the device, beyond what is already covered or listed above:
   neither the wrap nor the real chain applies. Rare on Android.
 - **libcurl and OpenSSL linked statically into one library**: curl's own pinned-public-key check calls
   the certificate getters directly; the real chain only reaches the shared-library case.
-- **Encrypted Client Hello**: the outer server name is not the real host, so an invisible proxy cannot
-  route and the real chain has no host to fetch. Not seen in an app yet.
+- **Encrypted Client Hello**: the outer server name is not the real host, so the relay asks the proxy
+  for the wrong one and the real chain is fetched for the wrong one. Not seen in an app yet.
 - Not taken, by the one-vendor rule or because they are not certificate checks: one company's own
   TLS verifier or network stack, messaging protocols with pinned server keys instead of
   certificates (MMTLS, MTProto, Noise; entry 1 is the generic answer for those), channel binding and

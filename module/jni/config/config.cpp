@@ -112,6 +112,10 @@ bool parse(const std::string& text, Config* out) {
                         out->error += "'packages." + name + ".redirect_ports' must be up to 16 port numbers; ";
                     }
                 }
+                if (const json* c = field(rule, "relay")) {
+                    if (!c->is_boolean()) out->error += "'packages." + name + ".relay' must be true|false; ";
+                    else r.relay = c->get<bool>();
+                }
                 if (const json* c = field(rule, "real_chain")) {
                     if (!c->is_boolean()) out->error += "'packages." + name + ".real_chain' must be true|false; ";
                     else {

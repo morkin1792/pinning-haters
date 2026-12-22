@@ -172,10 +172,14 @@ try {
     <dt>What it does</dt>
     <dd>Sends this app's TCP ports 80 and 443 to the proxy and blocks HTTP/3, from outside the app.
     Nothing is added to the app.</dd>
-    <dt>What the proxy needs</dt>
-    <dd>The app talks straight to it, with no proxy-style request, so the listener must accept
-    direct HTTP and TLS and take the host from the Host header or the TLS server name. In Burp that
-    is "Support invisible proxying" on the listener.</dd>
+    <dt>The relay</dt>
+    <dd>A small part of the module, running outside the app, that tells the proxy where each
+    connection was going, the way a browser with a proxy setting does. Any HTTP proxy listener works. With
+    logs on, <code>companion.log</code> says how each connection ended.</dd>
+    <dt>When to turn the relay off</dt>
+    <dd>It listens on a port of the phone, which an app could notice. Without it the proxy gets the
+    app's traffic directly and must accept that. In Burp that is "Support invisible proxying" on the
+    listener.</dd>
     <dt>While it is on</dt>
     <dd>If the proxy is unreachable the app has no HTTP or HTTPS. Clear the field, save and reopen the app
     to turn it off.</dd>

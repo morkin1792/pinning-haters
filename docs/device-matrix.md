@@ -8,7 +8,7 @@ table below.
 ## Procedure
 
 1. Install the module zip, reboot, and enable adb. The phone needs working internet of its own, and
-   an interception proxy it can reach that accepts direct TLS (Burp: "Support invisible proxying").
+   an interception proxy it can reach; an ordinary listener is enough.
 2. Download the fixtures from the newest `fixtures-*` release (`testapp.apk`, `flutterapp.apk`,
    `unityapp.apk`, checked against its `SHA256SUMS`), or build them. A fixture already on the phone
    with another signature is uninstalled and replaced by the matrix. Building:
@@ -89,6 +89,8 @@ named app) settles.
 | `real_chain`, the redirect and the client-certificate export on KernelSU and Magisk | The companion writes into the app's memory and runs `iptables`; whether those root managers' SELinux domains allow both is unverified. |
 | Static BoringSSL real chain on other engines | Verified on Flutter 3.50.3 and one older engine. The session layout is discovered at run time and refused when it does not match. |
 | Cronet from Google Play Services | The patches name Cronet's own classes; whether Play Services' copy keeps those names is unverified (the module was not present on the test phone). |
+| The relay on Android 17 | Android 17 asks for a [permission before an app reaches the local network](https://developer.android.com/privacy-and-security/local-network-permission). The redirected app dials the real server and the firewall sends it to a loopback address, so the check should not see a local one, but nobody has run it. `"relay": false` is the way round. |
+| The relay on KernelSU and Magisk | The companion must be allowed to listen on a loopback address and to connect out in that root manager's SELinux domain. When it cannot listen, the launch log says `(no relay)` and the traffic goes straight to the proxy as before. |
 | OkHttp 2 rows | Patch correctly in the fixture; no real app with them was at hand. |
 | .NET (MAUI, Xamarin) | Expected to work through Android's TLS; no fixture. |
 | Client certificate through a proxy that requests one | Only the direct capture was exercised. |
@@ -105,7 +107,8 @@ named app) settles.
 
 ## Redmi K20, Android 11 (API 30), APatch + Zygisk Next, 2026-12-22
 
-Direct internet from the phone: yes. Proxy: Burp, invisible listener. Real chains fetched directly.
+Direct internet from the phone: yes. Proxy: Burp, reached through the relay. Real chains fetched directly.
+The same table came out before the relay existed, with the traffic sent straight to the listener.
 
 | check | untargeted | targeted | proxy | proxy+real_chain |
 |---|---|---|---|---|

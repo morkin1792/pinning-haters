@@ -16,8 +16,7 @@ Scenarios for the test app (dev.pinninghaters.testapp):
   targeted            in the config, no redirect: every override, real network
   proxy               + redirect to --proxy, real_chain off: interception, the app sees the proxy's certificates
   proxy+real_chain    + redirect, real_chain on (the default): interception, the app sees the real certificates
-The last two need --proxy (an interception proxy that accepts direct TLS: Burp with invisible
-proxying). `untargeted` and `targeted` need the phone itself to reach the internet, because the app
+The last two need --proxy (an interception proxy; an ordinary listener is enough). `untargeted` and `targeted` need the phone itself to reach the internet, because the app
 connects directly; `proxy+real_chain` needs it too, for the module's own certificate fetch, unless
 --fetch-proxy names a plain HTTP proxy the phone can reach (it becomes `real_chain_proxy`). What
 cannot run is reported as pending instead of as a failure.

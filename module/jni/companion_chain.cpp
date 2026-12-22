@@ -8,23 +8,15 @@
 // see <https://www.gnu.org/licenses/> for details.
 #include "companion_chain.h"
 
-#include <ctype.h>
 #include <dlfcn.h>
-#include <stdlib.h>
 #include <glob.h>
 #include <dirent.h>
 #include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
-#include <poll.h>
 #include <pthread.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/time.h>
 #include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
@@ -36,6 +28,7 @@
 #include <vector>
 
 #include "companion.h"
+#include "companion_net.h"
 #include "config/config.h"
 #include "ipc.h"
 
@@ -47,7 +40,6 @@ namespace ph::chain {
 
 namespace {
 
-constexpr int NET_TIMEOUT_S = 4;
 // A fetch that failed is not repeated for this long, and after a run of failures nothing is fetched
 // for a while: real_chain is on by default, and on a network where the phone reaches no server every
 // first connection would otherwise wait for a timeout.
@@ -112,117 +104,20 @@ void load_ssl() {
     if (!g_ssl_ok) note("real_chain: the platform BoringSSL lacks a function the fetch needs");
 }
 
-bool valid_host(const std::string& h) {
-    if (h.empty() || h.size() > ipc::CHAIN_HOST_MAX) return false;
-    for (char c : h)
-        if (!(isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_')) return false;
-    return true;
-}
-
-bool is_loopback(const sockaddr* sa) {
-    if (sa->sa_family == AF_INET)
-        return (ntohl(reinterpret_cast<const sockaddr_in*>(sa)->sin_addr.s_addr) >> 24) == 127;
-    if (sa->sa_family == AF_INET6) {
-        const in6_addr& a = reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr;
-        return IN6_IS_ADDR_LOOPBACK(&a) || (IN6_IS_ADDR_V4MAPPED(&a) && a.s6_addr[12] == 127);
-    }
-    return false;
-}
-
-long now_ms() {
-    timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
-}
-
-// Milliseconds left until `deadline` (a now_ms() value), never below 1.
-long remaining_ms(long deadline) {
-    const long left = deadline - now_ms();
-    return left > 1 ? left : 1;
-}
-
-long deadline_in(long ms) { return now_ms() + ms; }
-
-// `deadline` bounds the whole connection: every address tried, and every read and write after it
-// (receive/send timeouts are set to what is left). The app waits a fixed time for its answer.
-int connect_to(const std::string& host, uint16_t port, long deadline, bool numeric = false) {
-    addrinfo hints{};
-    if (numeric) hints.ai_flags = AI_NUMERICHOST;
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    addrinfo* res = nullptr;
-    char service[8];
-    snprintf(service, sizeof(service), "%u", port);
-    if (const int rc = getaddrinfo(host.c_str(), service, &hints, &res); rc != 0) {
-        note("real_chain: %s: name lookup failed (%s)", host.c_str(), gai_strerror(rc));
-        return -1;
-    }
-    int fd = -1;
-    for (addrinfo* a = res; a && fd < 0; a = a->ai_next) {
-        // A host name comes from the app: the root companion must not become its way to this
-        // phone's own services.
-        if (!numeric && is_loopback(a->ai_addr)) continue;
-        fd = socket(a->ai_family, a->ai_socktype | SOCK_CLOEXEC | SOCK_NONBLOCK, a->ai_protocol);
-        if (fd < 0) continue;
-        if (connect(fd, a->ai_addr, a->ai_addrlen) != 0 && errno != EINPROGRESS) {
-            close(fd);
-            fd = -1;
-            continue;
-        }
-        pollfd pfd{fd, POLLOUT, 0};
-        int err = 0;
-        socklen_t len = sizeof(err);
-        const long wait = remaining_ms(deadline);
-        if (poll(&pfd, 1, wait < NET_TIMEOUT_S * 1000 ? wait : NET_TIMEOUT_S * 1000) <= 0 ||
-            getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err) {
-            close(fd);
-            fd = -1;
-        }
-    }
-    freeaddrinfo(res);
-    if (fd < 0) {
-        note("real_chain: %s:%u: no address accepted a connection", host.c_str(), port);
-        return -1;
-    }
-    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
-    const long left = remaining_ms(deadline);
-    timeval tv{left / 1000, (left % 1000) * 1000};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-    return fd;
-}
-
-// A TCP connection to host:port through an HTTP proxy: CONNECT, then the socket is the tunnel.
-int connect_through(const std::string& proxy, const std::string& host, uint16_t port, long deadline) {
-    const size_t colon = proxy.rfind(':');
-    const int fd = connect_to(proxy.substr(0, colon), static_cast<uint16_t>(atoi(proxy.c_str() + colon + 1)), deadline, true);
-    if (fd < 0) return -1;
-    const std::string target = host + ":" + std::to_string(port);
-    const std::string request = "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n\r\n";
-    std::string reply;
-    char c;
-    // The reply is read a byte at a time so nothing of the tunnel's own data is consumed.
-    if (write_all(fd, request.data(), request.size()))
-        while (reply.size() < 4096 && reply.find("\r\n\r\n") == std::string::npos && read(fd, &c, 1) == 1) reply += c;
-    if (reply.compare(0, 9, "HTTP/1.1 ") != 0 && reply.compare(0, 9, "HTTP/1.0 ") != 0) reply.clear();
-    if (reply.size() < 12 || reply.compare(9, 3, "200") != 0 || reply.find("\r\n\r\n") == std::string::npos) {
-        note("real_chain: proxy %s refused CONNECT %s (%s)", proxy.c_str(), target.c_str(),
-             reply.empty() ? "no HTTP answer" : reply.substr(0, reply.find('\r')).c_str());
-        close(fd);
-        return -1;
-    }
-    return fd;
-}
-
 // [uint32 len][der]... leaf first, or empty when the server could not be reached.
 std::vector<uint8_t> fetch_chain(const std::string& host, uint16_t port, const std::string& proxy) {
     std::vector<uint8_t> out;
     pthread_once(&g_ssl_once, load_ssl);
     if (!g_ssl_ok) return out;
     // The app waits 8 s for the answer (tls/peer_chain.cpp); 6 s leaves room for the reply.
-    const long deadline = deadline_in(6000);
-    const int fd = proxy.empty() ? connect_to(host, port, deadline) : connect_through(proxy, host, port, deadline);
-    if (fd < 0) return out;
+    const long deadline = net::deadline_in(6000);
+    std::string error;
+    const int fd = proxy.empty() ? net::connect_to(host, port, deadline, &error)
+                                 : net::connect_through(proxy, host, port, deadline, &error);
+    if (fd < 0) {
+        note("real_chain: %s", error.c_str());
+        return out;
+    }
     void* ctx = g_ssl.SSL_CTX_new(g_ssl.TLS_method());
     void* ssl = ctx ? g_ssl.SSL_new(ctx) : nullptr;
     // BoringSSL's client default is SSL_VERIFY_NONE: the handshake completes whatever is presented.
@@ -301,10 +196,13 @@ bool ca_from_proxy(const std::string& redirect, Ca* out) {
     if (redirect.empty()) return false;
     pthread_once(&g_ssl_once, load_ssl);
     if (!g_ssl_ok) return false;
-    const size_t colon = redirect.rfind(':');
-    // The app waits 6 s for the whole answer (tls/peer_chain.cpp), mount included.
-    const int fd = connect_to(redirect.substr(0, colon), static_cast<uint16_t>(atoi(redirect.c_str() + colon + 1)),
-                              deadline_in(3000), true);
+    // The app waits 6 s for the whole answer (tls/peer_chain.cpp), mount included. A plain HTTP proxy
+    // wants CONNECT first; a listener that only takes redirected TLS refuses it and gets the handshake.
+    const long deadline = net::deadline_in(3000);
+    std::string error;
+    int status = 0;
+    int fd = net::connect_through(redirect, "example.com", 443, deadline, &error, &status);
+    if (fd < 0 && status >= 0) fd = net::connect_proxy(redirect, deadline, &error);
     if (fd < 0) return false;
     void* ctx = g_ssl.SSL_CTX_new(g_ssl.TLS_method());
     void* ssl = ctx ? g_ssl.SSL_new(ctx) : nullptr;
@@ -573,7 +471,7 @@ void save_client_cert(const std::string& package, const std::string& host, const
         if (files > 64 + 2) return;
     }
     char name[400];
-    snprintf(name, sizeof(name), "%s/%s/%s-%08x.pem", dir.c_str(), package.c_str(), valid_host(host) ? host.c_str() : "unknown", hash);
+    snprintf(name, sizeof(name), "%s/%s/%s-%08x.pem", dir.c_str(), package.c_str(), net::valid_host(host) ? host.c_str() : "unknown", hash);
     const int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (fd < 0) return;  // already saved, or not writable
     std::string pem = "-----BEGIN PRIVATE KEY-----\n" + base64(parts[0].first, parts[0].second) + "-----END PRIVATE KEY-----\n";
@@ -640,7 +538,7 @@ void* serve_thread(void* arg) {
             continue;
         }
         if (rq.kind != ipc::MSG_CHAIN || !(ch.flags & FLAG_REAL_CHAIN) || rq.blob_len || !rq.reply_addr) break;
-        std::vector<uint8_t> chain = valid_host(host) && rq.port ? chain_for(host, rq.port, ch.proxy) : std::vector<uint8_t>{};
+        std::vector<uint8_t> chain = net::valid_host(host) && rq.port ? chain_for(host, rq.port, ch.proxy) : std::vector<uint8_t>{};
         if (!still_the_app(ch.pid, ch.uid)) break;
         // length and body, then the id the app is polling for.
         std::vector<uint8_t> msg(sizeof(uint32_t) + chain.size());

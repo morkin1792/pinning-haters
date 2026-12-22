@@ -27,6 +27,9 @@ struct PackageRule {
     std::string redirect;  // "a.b.c.d:port", validated and normalised; empty → the app's traffic is left alone
     // Further TCP ports sent to the same listener (80 and 443 always are). Only with `redirect`.
     std::vector<uint16_t> redirect_ports;
+    // The redirected connections pass through the companion's relay, which asks the proxy for each one
+    // with CONNECT. Off: the firewall sends them to the proxy as they are.
+    bool relay = true;
     bool has_real_chain = false;  // per-package override of the global default
     bool real_chain = false;
     bool export_client_cert = false;

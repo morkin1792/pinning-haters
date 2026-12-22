@@ -342,6 +342,16 @@ function renderTargets() {
     const rcCap = el('span', 'cap', 'Real chain');
     rcCap.append(infoButton('realchain-info', 'About the real certificate chain'));
 
+    // On by default: the module's relay asks the proxy for each destination with CONNECT.
+    const rl = el('input');
+    rl.type = 'checkbox';
+    rl.checked = rule.relay !== false;
+    rl.onchange = () => { if (rl.checked) delete rule.relay; else rule.relay = false; markDirty(); };
+    const rlLabel = el('label', 'check');
+    rlLabel.append(rl, ' Tell the proxy where each connection was going');
+    const rlCap = el('span', 'cap', 'Relay');
+    rlCap.append(infoButton('redirect-info', 'About the relay'));
+
     const rm = el('button', 'danger', 'Remove');
     rm.type = 'button';
     rm.setAttribute('aria-label', 'Remove ' + name);
@@ -391,8 +401,9 @@ function renderTargets() {
     body.append(
       hidden,
       field(tierCap, sel),
-      field(redirectCap, rd, 'The proxy must accept direct HTTP and TLS. Burp: enable "Support invisible proxying" on the listener.'),
+      field(redirectCap, rd, 'Any HTTP proxy listener works, for example Burp with its default settings.'),
       field(el('span', 'cap', 'Extra redirect ports'), ports, 'Ports 80 and 443 are always redirected. Add others only for HTTP or TLS traffic.'),
+      field(rlCap, rlLabel),
       field(rcCap, rcLabel),
       field(caCap, ca),
       field(ccCap, ccLabel),

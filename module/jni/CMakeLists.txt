@@ -33,6 +33,8 @@ add_library(pinning_haters SHARED
     tls/bundled_chain.cpp
     tls/client_cert.cpp
     companion_chain.cpp
+    companion_net.cpp
+    companion_relay.cpp
     tls/bundled_tls.cpp
     tls/boringssl_table.cpp
     tls/openssl_table.cpp

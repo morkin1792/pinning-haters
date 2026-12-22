@@ -32,6 +32,7 @@
 
 #include "art/aot_fallback.h"
 #include "companion_chain.h"
+#include "companion_relay.h"
 #include "config/config.h"
 #include "ipc.h"
 
@@ -250,7 +251,8 @@ void serve_log(int client, int log_fd) {
 }
 
 // Opt-in per package ("redirect": "<ipv4>:<port>"): the app's TCP 80 and 443 are sent to an interception
-// proxy by a firewall rule keyed on its uid. This is the quiet way to steer an app that ignores the
+// proxy by a firewall rule keyed on its uid, by way of the relay (companion_relay.cpp) unless
+// "relay" is false. This is the quiet way to steer an app that ignores the
 // system proxy (dart:io, most native stacks): nothing changes inside the process, its sockets still
 // report the real peer address, and no proxy or VPN shows up in the settings an app can read. The
 // in-process alternative, a hook on connect(), is what this replaces.
@@ -258,12 +260,13 @@ void serve_log(int client, int log_fd) {
 // the app falls back to TCP. IPv6 80 and 443 are refused so the app falls back to IPv4.
 // ponytail: IPv6 UDP uses REJECT, which the sender sees as EPERM (the errno Android's own firewall
 // gives); DNAT to [::1]:9 would look like a closed port but needs ip6 nat, absent on 4.14 kernels.
-// Ports 80 and 443 always; `redirect_ports` adds TCP ports for an API that lives elsewhere. The
-// listener must still learn the destination from the request (Host header with its port, or SNI).
+// Ports 80 and 443 always; `redirect_ports` adds TCP ports for an API that lives elsewhere. Without
+// the relay, the proxy must learn the destination from the request (Host header with its port, or SNI).
 constexpr uid_t AID_APP_END = 19999;
 constexpr uid_t AID_USER_OFFSET = 100000;
 pthread_mutex_t g_redirect_lock = PTHREAD_MUTEX_INITIALIZER;
-// What this companion process installed. The rules themselves live in the kernel until reboot.
+// What this companion process installed: where the rules point ("ip:port", the relay's address or the
+// proxy's) and the extra ports. The rules themselves live in the kernel until reboot.
 std::map<uid_t, std::string> g_redirects;
 std::set<uid_t> g_redirect_seen;  // uids synced since this companion started
 
@@ -278,12 +281,15 @@ std::string run_script(const std::string& script) {
     return std::string(out, n);
 }
 
-std::string redirect_install_script(uid_t uid, const std::string& dest, const std::vector<uint16_t>& extra_ports) {
-    const std::string ip = dest.substr(0, dest.rfind(':'));
+// `dest`: where the rules send the traffic. What already goes to the proxy, or stays on this phone,
+// is left alone.
+std::string redirect_install_script(uid_t uid, const std::string& dest, const std::string& proxy,
+                                    const std::vector<uint16_t>& extra_ports) {
+    const std::string ip = proxy.substr(0, proxy.rfind(':'));
     const std::string chain = "ph_" + std::to_string(uid);
     std::vector<uint16_t> ports = {443, 80};
     ports.insert(ports.end(), extra_ports.begin(), extra_ports.end());
-    std::string v4, v6;
+    std::string v4 = "-A " + chain + " -d 127.0.0.0/8 -j RETURN\n", v6 = "-A " + chain + " -d ::1 -j RETURN\n";
     for (const uint16_t port : ports) {
         const std::string match = "-A " + chain + " -p tcp --dport " + std::to_string(port);
         v4 += match + " ! -d " + ip + " -j DNAT --to-destination " + dest + "\n";
@@ -312,20 +318,21 @@ std::string redirect_remove_script(uid_t uid) {
     return buf;
 }
 
-// Brings the rules for `uid` in line with the config (`dest` empty → none) and returns the state
+// Brings the rules for `uid` in line with the config (no `redirect` → none) and returns the state
 // for the log. Called for every launch, so the common case, nothing configured and nothing
 // installed, must cost a map lookup and no process.
-std::string sync_redirect(uid_t uid, const std::string& dest, const std::vector<uint16_t>& extra_ports) {
+std::string sync_redirect(uid_t uid, const std::string& package, const config::PackageRule& rule, relay::Log log) {
     pthread_mutex_lock(&g_redirect_lock);
+    const std::string& proxy = rule.redirect;
     const auto it = g_redirects.find(uid);
-    // What is installed, as the log shows it: "ip:port", or "ip:port+8443,9443" with extra ports.
-    std::string spec = dest;
-    for (size_t i = 0; !dest.empty() && i < extra_ports.size(); i++) spec += (i ? "," : "+") + std::to_string(extra_ports[i]);
-    std::string state = dest.empty() ? "off" : spec;
+    std::string ports;  // "+8443,9443"
+    for (size_t i = 0; i < rule.redirect_ports.size(); i++) ports += (i ? "," : "+") + std::to_string(rule.redirect_ports[i]);
+    std::string state = proxy.empty() ? "off" : proxy + ports;
     const bool first_sync = g_redirect_seen.insert(uid).second;
-    if (dest.empty()) {
+    if (proxy.empty()) {
         if (it != g_redirects.end()) {
             run_script(redirect_remove_script(uid));
+            relay::stop(uid);
             g_redirects.erase(it);
             note("redirect: removed for uid %u", uid);
         } else if (first_sync) {
@@ -335,16 +342,28 @@ std::string sync_redirect(uid_t uid, const std::string& dest, const std::vector<
         }
     } else if (uid % AID_USER_OFFSET < AID_APP_START || uid % AID_USER_OFFSET > AID_APP_END) {
         state = "skipped(not an app uid)";
-    } else if (it == g_redirects.end() || it->second != spec) {
-        const std::string out = run_script(redirect_install_script(uid, dest, extra_ports));
-        if (out.find("v4=ok") == std::string::npos) {
-            state = "failed";
-            note("redirect: installing %s for uid %u failed (%s)", dest.c_str(), uid, out.empty() ? "no answer from sh" : "iptables");
+    } else {
+        std::string dest = rule.relay ? relay::start(uid, package, proxy, log) : "";
+        if (!rule.relay) {
+            relay::stop(uid);
+        } else if (dest.empty()) {
+            state += "(no relay)";
+            note("redirect: the relay for uid %u could not listen (errno=%d); sending its traffic to %s as it is", uid, errno, proxy.c_str());
         } else {
-            g_redirects[uid] = spec;
-            if (out.find("v6=ok") == std::string::npos) {
-                state += "(ipv6 not blocked)";
-                note("redirect: uid %u to %s, but the IPv6 block failed; IPv6 traffic bypasses the proxy", uid, dest.c_str());
+            state += "(relay)";
+        }
+        if (dest.empty()) dest = proxy;
+        if (it == g_redirects.end() || it->second != dest + ports) {
+            const std::string out = run_script(redirect_install_script(uid, dest, proxy, rule.redirect_ports));
+            if (out.find("v4=ok") == std::string::npos) {
+                state = "failed";
+                note("redirect: installing %s for uid %u failed (%s)", proxy.c_str(), uid, out.empty() ? "no answer from sh" : "iptables");
+            } else {
+                g_redirects[uid] = dest + ports;
+                if (out.find("v6=ok") == std::string::npos) {
+                    state += "(ipv6 not blocked)";
+                    note("redirect: uid %u to %s, but the IPv6 block failed; IPv6 traffic bypasses the proxy", uid, proxy.c_str());
+                }
             }
         }
     }
@@ -381,7 +400,8 @@ void companion_main(int client) {
     const auto rule = cfg.packages.find(req.package);
     static const config::PackageRule no_rule;
     const config::PackageRule& pkg = rule == cfg.packages.end() ? no_rule : rule->second;
-    const std::string redirect = sync_redirect(req.uid, pkg.redirect, pkg.redirect_ports);
+    const relay::Log relay_log = !cfg.log_enabled ? relay::Log::OFF : cfg.log_verbose ? relay::Log::ALL : relay::Log::FAILURES;
+    const std::string redirect = sync_redirect(req.uid, safe_package_name(req.package) ? req.package : "unknown", pkg, relay_log);
     // trust_proxy_ca: forced either way, or automatic when the app ships a stack that trusts the
     // system CA files rather than Android's trust manager verdict (Unity, Go).
     if (d.target && (pkg.trust_proxy_ca == 1 || (pkg.trust_proxy_ca == -1 && chain::reads_system_ca_files(req.package))))

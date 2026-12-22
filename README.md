@@ -44,8 +44,7 @@ pinning-haters is a Zygisk module that turns off certificate pinning in the apps
    later change.
 
 If the app's traffic does not reach your proxy, open the app's entry on that page and fill in
-**Proxy redirect** with your proxy's `ip:port`. The proxy must accept direct connections; in Burp
-that is "Support invisible proxying" on the listener.
+**Proxy redirect** with your proxy's `ip:port`. Any HTTP proxy listener works as it is.
 [Details](docs/reference.md#apps-that-ignore-the-system-proxy).
 
 Magisk has no module pages, so there you write the same choices to

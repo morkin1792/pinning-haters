@@ -30,6 +30,7 @@ int main(int argc, char** argv) {
     CHECK(!cfg.packages["com.example.targetapp"].has_tier);
     CHECK(cfg.packages["com.example.hardened"].has_tier && cfg.packages["com.example.hardened"].tier == Tier::BALANCED);
     CHECK(cfg.packages["com.example.ignoresproxy"].redirect == "192.168.1.10:8081");
+    CHECK(cfg.packages["com.example.ignoresproxy"].relay);  // on unless turned off
     CHECK(cfg.packages["com.example.targetapp"].redirect.empty());
     CHECK(!cfg.relax_hostname_verification);
     CHECK(cfg.surfaces == (SURFACE_PLATFORM_TLS | SURFACE_JAVA_DEX | SURFACE_BUNDLED_TLS | SURFACE_FOREIGN_RUNTIME));
@@ -88,6 +89,8 @@ int main(int argc, char** argv) {
         CHECK(!config::parse(text, &cfg));
         CHECK(cfg.packages["a.b"].redirect_ports.empty() && strstr(cfg.error.c_str(), "redirect_ports"));
     }
+    CHECK(config::parse(R"({"packages":{"a.b":{"redirect":"10.0.0.9:8080","relay":false}}})", &cfg) && !cfg.packages["a.b"].relay);
+    CHECK(!config::parse(R"({"packages":{"a.b":{"relay":"no"}}})", &cfg) && cfg.packages["a.b"].relay);
     // real_chain: a per-package boolean that becomes a Decision flag.
     CHECK(config::parse(R"({"packages":{"a.b":{"real_chain":true},"c.d":{}}})", &cfg));
     ipc::Decision rc{};

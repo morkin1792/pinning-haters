@@ -1250,6 +1250,8 @@ What the spike on the Redmi K20 settled, and the rules that follow:
 - Not verified: KernelSU and Magisk as hosts (the companion's SELinux domain must be allowed to run
   `iptables`), a network with global IPv6. On failure the launch log says `redirect=failed` and the
   app runs unredirected.
+- Since 2026-12-22 the rule points at the companion's relay, not at the proxy ("The redirect ends in
+  a relay", below). Everything above still holds for the rule itself.
 
 ### The WebUI's app list comes from our own `app_process` helper, not the manager (2026-11-12)
 
@@ -1426,8 +1428,8 @@ app: `okhttp_pinner present=yes reachable=yes applied=1/1`, bogus pin accepted.
 
 The redirect's port list was fixed at 80 and 443. APIs on other ports get `redirect_ports`, a list
 next to `redirect`, validated as integers in the parser (the values reach a root shell script). The
-installed state is compared as `ip:port+ports`, so changing the list refills the chain at the next
-launch. UDP is still only blocked on 443.
+installed state is compared as `ip:port+ports` plus how the relay is used, so changing any of them
+refills the chain at the next launch. UDP is still only blocked on 443.
 
 ### Mutual TLS: note it always, export it on request (2026-12-18)
 
@@ -1582,3 +1584,33 @@ know `GetUnityTlsInterface` because current builds link that icall directly (no 
 library). Before the swap, every entry up to ours must point into libunity's code; otherwise the
 layout is unknown and nothing is written. Layout source: Mono's `unitytls_interface_struct` and the
 generated marshaling struct of a 6000.7 build (header 16 bytes, entry 21).
+
+### The redirect ends in a relay, not at the proxy (owner request, 2026-12-22)
+
+With DNAT alone the proxy receives a bare TLS connection and has to guess the server from the TLS
+server name. Burp needs a special listener mode for that, some proxies cannot do it, a connection
+without a server name cannot be routed, and nothing said why a connection failed. The companion
+now listens (`companion_relay.cpp`), reads the real destination from the kernel
+(`SO_ORIGINAL_DST`) and the name from the first bytes, and asks the proxy with `CONNECT`.
+
+- **It costs no in-process trace.** The app's side is unchanged: same rule, `getpeername` still
+  returns the address it dialled. What is new is a listening port on the phone. Every app gets its
+  own listener on a random 127.0.0.0/8 address and a kernel-chosen port, and connections that did
+  not come through the rule are closed. A `bind` probe on 0.0.0.0 can still find one port in use, and
+  nothing ties it to us.
+- **The name goes to the proxy, not the address**: server name, else `Host:`, else the original IP.
+  A name keeps the proxy's history readable and works for apps with their own name service.
+- **One fallback.** A proxy that answers `CONNECT` with an error gets the same connection once more
+  without it, which keeps listeners that only do transparent proxying working. A proxy that cannot be
+  reached gets no second try.
+- **`relay` is on by default and `false` restores the plain rule**, which is also what happens when
+  the relay cannot listen (`redirect=<ip:port>(no relay)`). An app must not lose its network because
+  the relay failed to start.
+- **Loopback traffic is exempt** in the rules, and so is traffic already going to the proxy.
+- **One thread per connection, 1024 per app.** The companion is one long-lived process; if it dies,
+  redirected apps lose their connections until relaunched.
+- The verdicts in the log ("left after the handshake without a request") come from byte counts and
+  timing. They are hints: a spare connection looks the same as a refused certificate. A connection is
+  logged when it closes, so one still open is missing from the log.
+
+Verified on the K20: the whole matrix through the relay equals the table without it.

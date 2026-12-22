@@ -320,6 +320,23 @@ shell uid, a plain HTTP request to a public host on port 80 was answered by the 
 hit the port-80 rule once; the IPv6 chain loaded with its port-80 reject. The rule as installed by
 the companion at an app launch has not been exercised yet.
 
+Both notes describe the rule without the relay. Since 2026-12-22 the listener needs no transparent
+mode, and the companion's own port-80 rule has run (next section).
+
+### The relay (2026-12-22, same device)
+
+The whole matrix (`tools/device_matrix.py`, 22 checks in 4 configurations) through the relay: every
+cell as expected, the same table as without it (`docs/device-matrix.md`).
+
+| case | result |
+|---|---|
+| the Flutter fixture, through a small proxy that accepts nothing but `CONNECT` | both checks pass; the proxy was asked for `example.com:443` twice and refused nothing from the app |
+| plain HTTP on port 80, sent by hand under the test app's uid | the companion's port-80 rule is hit twice; Burp answers both, asked for `example.com:80` when the request has a `Host` header and for the address when it has none |
+| the WebUI's relay switch | shows, saves and loads; the next launch logs `redirect=<ip:port>` when off and `redirect=<ip:port>(relay)` when on |
+| an app that resolves names itself | reaches hosts the phone's resolver does not know; the relay takes the name from the TLS server name |
+
+Not covered: KernelSU and Magisk as hosts, Android 17, an intercepting proxy other than Burp.
+
 ### The WebUI app list (2026-11-12, Redmi K20, API 30, APatch 11039)
 
 `apps.dex` under `app_process` as root, from the manager's `ksu.exec`: 77 user apps with labels,

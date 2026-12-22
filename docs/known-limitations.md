@@ -19,12 +19,13 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   cannot be exported by anything, and that app cannot be intercepted by a proxy.
 - **The server recognises the proxy.** A WAF that fingerprints the TLS handshake answers the app
   and blocks the proxy. Nothing on the phone changes that; it is a proxy setting.
-- **Protocols that are not HTTP.** MQTT or XMPP over TLS on a redirected port reaches an HTTP
-  proxy that cannot carry it. That feature of the app stops working while the redirect is on.
-- **Connections without a server name.** No SNI means an invisible proxy cannot route the TLS
-  connection, and `real_chain` has no host to fetch for. An app that connects to a bare IP address
-  does this: the proxy's certificate cannot name that address, so the app's own host name check may
-  close the connection although the trust check passed.
+- **Protocols that are not HTTP.** MQTT or XMPP over TLS on a redirected port reaches the proxy with
+  its real destination, but a proxy that only speaks HTTP cannot carry it. That feature of the app
+  stops working while the redirect is on, unless the proxy passes unknown protocols through.
+- **Connections to a bare address.** The relay sends them to the right place, but `real_chain` has no
+  host name to fetch for and the proxy's certificate cannot name that address, so the app's own host
+  name check may close the connection although the trust check passed. With `"relay": false` a proxy
+  usually cannot route them either.
 
 ## What `real_chain` changes outside the app
 
@@ -34,7 +35,8 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
 - A host that serves different certificates to different clients (RSA and ECDSA side by side) may
   hand the fetch a certificate other than the one the app pins. The check then fails as before.
 - A host the phone cannot reach directly gets no real chain; the proxy's stays visible and only
-  the other overrides apply.
+  the other overrides apply. The same goes for a name the phone's resolver does not know, which
+  happens with apps that resolve names themselves (DNS over HTTPS, a private name service).
 
 ## Chromium outside the app's own DEX
 
@@ -79,8 +81,7 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   no exported `SSL_*`) is reached at `max` through a pointer swap in BoringSSL's
   `ssl_crypto_x509_method` table, located by heuristic. Reported as `flutter`. Two things the module
   cannot change: `dart:io` ignores the Android HTTP proxy setting and user-installed CAs, so Flutter
-  traffic only reaches a proxy through an invisible listener plus traffic redirection (the
-  per-package `redirect` key does the redirection; `docs/reference.md`); and a Flutter
+  traffic only reaches a proxy with the per-package `redirect` key (`docs/reference.md`); and a Flutter
   engine built from a BoringSSL that no longer references the `"ssl_client"`/`"ssl_server"` purpose
   strings makes the locator return nothing (the ladder then says `reason=pattern_not_found`;
   `tests/host/test_boringssl_table` against the engine's `libflutter.so` is the check).
@@ -173,20 +174,21 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
 - **Absent oat artifacts are themselves observable.** An app that checks for its own `.odex` will
   notice. See `docs/threat-model.md`.
 - **One extra file descriptor** in the target process while logging is enabled.
-- **`redirect` covers ports 80 and 443 over IPv4 only.** HTTP/3 and IPv6 are blocked for that app
-  rather than intercepted, other ports are left alone, and the app loses HTTP and HTTPS while the
-  proxy is unreachable.
-  Verified on Android 11 (APatch + Zygisk Next); KernelSU and Magisk as hosts are untested for this
-  key.
+- **`redirect` covers IPv4, TCP ports 80 and 443 and the ports you add.** HTTP/3 and IPv6 are
+  blocked for that app rather than intercepted, other ports are left alone, and the app loses HTTP and
+  HTTPS while the proxy is unreachable. Verified on Android 11 (APatch + Zygisk Next); KernelSU and
+  Magisk as hosts are untested for this key.
+- **The relay lives in the module's root process.** If that process dies, the redirected app has no
+  HTTP or HTTPS until it is opened again. It serves at most 1024 connections per app at a time, one
+  thread each.
+- **The relay waits for the app to speak first**, as HTTP and TLS clients do. Do not add the port of a
+  protocol where the server greets first (SMTP, MySQL) to `redirect_ports`: it would hang.
 
 ## Stealth posture
 
-- **The host's own library stays visible.** The module hides its own mapping (`hide.self_remap`),
-  but Zygisk Next 1.4.5 keeps `libzygisk.so` mapped by path in every process where a module stays
-  loaded, and a generic detector app reports exactly that (and nothing of ours) in a targeted app. No host
-  we have measured hides itself in that situation; the claim in earlier drafts that ZygiskNext,
-  NeoZygisk and APatch "hide module libraries" was wrong for loaded modules. The module does not
-  touch the host's mapping and does not paper over it with libc hooks (`docs/detection-model.md`).
+- **The host does not hide itself.** Zygisk Next 1.4.5 keeps `libzygisk.so` mapped by path in every
+  process where a module stays loaded. `hide.self_remap` moves both that library and the module's own
+  into anonymous memory; with it off, both paths are readable in the app's memory map.
 - **`max` is quiet, not invisible.** GOT snapshot comparison, in-memory-DEX versus APK-DEX
   comparison and noticing missing oat artifacts all work against it. RASP products (Promon SHIELD,
   Talsec, Appdome, Build38, V-Key, DexProtector) are not engaged in Phase 1. Expect banking,

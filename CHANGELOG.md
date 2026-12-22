@@ -7,6 +7,12 @@ All notable changes to pinning-haters are recorded here. The format follows
 
 ### Added
 
+- The proxy redirect goes through a relay in the root companion: the firewall sends the app's
+  connections to it, and it asks the proxy for each real destination with `CONNECT`, so any HTTP
+  proxy works as it is (no "invisible proxying"). `companion.log` says where each connection was
+  going, how much data went each way and who closed it. On by default with `redirect`;
+  `packages.<pkg>.relay: false` sends the traffic straight to the proxy as before. WebUI switch per
+  app. Verified on Android 11 with the whole matrix and three real apps.
 - `pin_reporting` surface: TrustKit-Android's pin-failure reporter (`BackgroundReporter.pinValidationFailed`)
   returns at once. The platform wrap overrides TrustKit's rejection but keeps its `TrustManager`
   running, so TrustKit used to POST the proxy's chain to its report URIs (TrustKit's default report endpoint by

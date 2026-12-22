@@ -124,6 +124,7 @@ The complete schema is `examples/config.example.json`:
     "com.example.hardened": { "stealth": "balanced" },
     "com.example.ignoresproxy": { "redirect": "192.168.1.10:8081" },
     "com.example.oddports": { "redirect": "192.168.1.10:8081", "redirect_ports": [8443, 9443] },
+    "com.example.straighttoproxy": { "redirect": "192.168.1.10:8081", "relay": false },
     "com.example.noextraconnection": { "redirect": "192.168.1.10:8081", "real_chain": false },
     "com.example.mutualtls": { "export_client_cert": true },
     "com.example.unitygame": { "redirect": "192.168.1.10:8081", "trust_proxy_ca": true }
@@ -157,10 +158,11 @@ The complete schema is `examples/config.example.json`:
 | `real_chain` | bool | `true` | Show targeted apps the server's *real* certificate chain instead of the proxy's, so pinning an app wrote by hand passes while its traffic still goes to the proxy. The root companion reads each chain with one connection of its own to the server, about once an hour per server. See [Showing the app the real chain](#showing-the-app-the-real-chain-real_chain). |
 | `packages.<pkg>.real_chain` | bool | the global value | The same for one package; `false` opts that app out. |
 | `real_chain_proxy` | `"<ipv4>:<port>"` | unset | An HTTP proxy (CONNECT) the companion fetches real chains through, for a phone that cannot reach the servers itself or when the fetch should leave from another address. A plain forwarding proxy, not the interception proxy. |
-| `packages.<pkg>.redirect` | `"<ipv4>:<port>"` | unset | Send that package's TCP 80 and 443 to a proxy listener with a firewall rule on its uid, for apps that ignore the system proxy. Off unless set. See [Apps that ignore the system proxy](#apps-that-ignore-the-system-proxy). |
+| `packages.<pkg>.redirect` | `"<ipv4>:<port>"` | unset | Send that package's TCP 80 and 443 to a proxy with a firewall rule on its uid, for apps that ignore the system proxy. Off unless set. See [Apps that ignore the system proxy](#apps-that-ignore-the-system-proxy). |
 | `packages.<pkg>.trust_proxy_ca` | bool | automatic | The proxy's CA joins the system CA folders *as this app sees them* (a `tmpfs` in the app's own mount namespace, before any app code runs). For stacks that read those files themselves rather than asking Android: Unity (`UnityWebRequest`), Go. Unset: on when the app ships `libunity.so` or `libgojni.so`. The CA comes from the proxy (the root it sends after the certificate it makes up), or from the user CA store. See [The proxy's CA for system-store apps](#the-proxys-ca-for-system-store-apps-trust_proxy_ca). |
 | `packages.<pkg>.export_client_cert` | bool | `false` | Mutual TLS: when the app presents a client certificate, save the certificate chain and its private key to `/data/adb/pinning_haters/client_certs/<package>/<host>-<hash>.pem` (root, 0600). Only for keys that exist in the app's memory; a key in the Android Keystore cannot be exported and the log says so. See [Client certificates](#client-certificates-export_client_cert). |
-| `packages.<pkg>.redirect_ports` | array of port numbers | `[]` | Further TCP ports of that package sent to the same listener, for an API that is not on 80 or 443 (up to 16). Only with `redirect`. The listener still has to learn the destination from the request: a Host header that names the port, or the TLS server name. Shown in the launch log as `redirect=<ip:port>+8443,9443`. |
+| `packages.<pkg>.redirect_ports` | array of port numbers | `[]` | Further TCP ports of that package sent to the same proxy, for an API that is not on 80 or 443 (up to 16). Only with `redirect`. Shown in the launch log as `redirect=<ip:port>+8443,9443(relay)`. |
+| `packages.<pkg>.relay` | bool | `true` | How the redirected connections reach the proxy. `true`: through a relay in the root companion that asks the proxy for each destination with `CONNECT`, so any HTTP proxy works as it is. `false`: the firewall sends them to the proxy untouched, and the proxy must accept direct connections (Burp: "Support invisible proxying"). Only with `redirect`. See [The relay](#the-relay). |
 | `relax_hostname_verification` | bool | `false` | Also neutralise hostname verifiers (`okhttp3.internal.tls.OkHostnameVerifier`, an app-bundled Apache `AbstractVerifier`). Not `HttpsURLConnection`'s default verifier, which is bootclasspath. Hostname verification is not pinning; a proxy presenting a certificate for the right host does not need this. |
 | `surfaces.platform_tls` | bool | `true` | The conscrypt `custom_verify` wrap. |
 | `surfaces.java_dex` | bool | `true` | DEX patching at verification time. `okhttp_pinner` and `hostname_verifier` depend on it. |
@@ -244,9 +246,9 @@ works and the proxy still sees nothing. For those packages, set `redirect`:
 
 At the app's next launch the root companion installs firewall rules for that app's uid:
 
-- **TCP 80 and 443** go to the address you gave. The listener must accept direct HTTP and TLS and
-  take the destination from the `Host` header or the TLS server name (Burp: "Support invisible
-  proxying" on the listener), because the app sends no proxy-style request and no `CONNECT`.
+- **TCP 80 and 443** go to a small relay in the companion, which passes them on to your proxy the
+  way a browser with a proxy setting does ([below](#the-relay)). An ordinary proxy listener is
+  enough; it needs no special mode.
 - **UDP 443** goes to a closed local port, so HTTP/3 fails the way it does against a server without
   QUIC and the app falls back to TCP.
 - **IPv6 80 and 443** are refused, so the app falls back to IPv4. The proxy address is IPv4 only.
@@ -265,8 +267,44 @@ What to know before turning it on:
   probes for exactly that can notice; see [threat-model.md](threat-model.md).
 - On kernels without IPv6 NAT the IPv6 UDP block is a plain reject, which the app sees as `EPERM`,
   the same error Android's own firewall produces.
-- The per-launch log shows the outcome on its first line: `redirect=<ip:port>`, `redirect=off` or
-  `redirect=failed` (details in `companion.log`).
+- The per-launch log shows the outcome on its first line: `redirect=<ip:port>(relay)`,
+  `redirect=<ip:port>` (sent straight to the proxy, `relay: false`), `redirect=<ip:port>(no relay)`
+  (the relay could not start, so the same as `false`), `redirect=off` or `redirect=failed` (details in
+  `companion.log`).
+
+### The relay
+
+An app that ignores the proxy setting opens a connection to its server and starts talking. Handed
+that connection as it is, a proxy has to guess where it was going, usually from the server name in
+the TLS handshake; one without a transparent mode cannot do it at all. The relay removes the guess:
+
+1. The firewall rule sends the app's connection to the relay instead of the server.
+2. The relay asks the kernel where the connection was really going, and reads the first bytes for
+   the host name (the TLS server name, or the `Host` header of plain HTTP).
+3. It sends the proxy `CONNECT <host>:<port>` and from then on only copies bytes. When the app sent no
+   name, it asks for the address.
+
+So connections to a bare address, ports other than 80 and 443, and HTTP/2-only clients such as gRPC
+reach the proxy with their real destination. A proxy that answers `CONNECT` with an error gets the
+connection once more without it, so a listener that only does invisible proxying keeps working.
+
+With `log.enabled`, `companion.log` gets a line for each redirected connection that went nowhere;
+with `log.verbose`, for every one:
+
+```
+relay: com.example.app: api.example.com:443 (203.0.113.7, tls h2,http/1.1): up 1893, down 5210, 12s, closed by the app
+```
+
+| End of the line | What it usually means |
+|---|---|
+| nothing more | Traffic went both ways. |
+| `the proxy sent nothing back` | The proxy accepted the connection and dropped it: often an error between the proxy and the server. |
+| `the app left before the handshake was finished` | The app refused the certificate, or gave up on a slow proxy. |
+| `the app left after the handshake without a request` | The app's own check refused the certificate, or it was a spare connection. Many apps open two and use one, so this alone is not a failure. |
+
+The relay sees only how many bytes went each way, so these are hints, not verdicts. It listens on a
+random loopback address and port, one per app, and hangs up on anything that did not come through the
+firewall rule. If the companion process dies, the app has no HTTP or HTTPS until its next launch.
 
 ## Showing the app the real chain (`real_chain`)
 
@@ -316,7 +354,9 @@ plain HTTP proxy instead, which also serves a phone that has no route to the ser
 is remembered for two minutes, and after three failures in a row nothing is fetched for two minutes,
 so a phone with no internet of its own does not make every first connection wait.
 
-Other limits: engine sockets carry no fd, so their port is assumed to be 443. If the companion cannot reach the
+Other limits: engine sockets carry no fd, so their port is assumed to be 443. The companion looks
+names up with the phone's own resolver, so a name only the app can resolve (its own DNS over HTTPS, a
+hard-coded address) has no chain to fetch. If the companion cannot reach the
 server, the log says `the companion found no chain` and the proxy's chain stays visible, so the
 existing overrides still apply. The server sees one extra handshake from the device per host.
 
