@@ -93,6 +93,7 @@ struct Hooked {
 constexpr size_t MAX_HOOKED = 16;  // two tables per library
 Hooked g_hooked[MAX_HOOKED];
 size_t g_hooked_count = 0;  // only ever grows; entries are complete before it does
+void (*g_connected_hook)(void* inside, void* ssl) = nullptr;  // set before the first install
 
 void library_range(const got::Library& lib, uintptr_t* start, uintptr_t* end) {
     *start = UINTPTR_MAX;
@@ -230,6 +231,8 @@ PatternResult install(const got::Library& lib) {
     return applied ? PatternResult::APPLIED : PatternResult::FAILED;
 }
 
+void set_connected_hook(void (*fn)(void*, void*)) { g_connected_hook = fn; }
+
 int ssl_connect(void* ssl) {
     using connect_fn = int (*)(void*);
     using verify_cb = int (*)(int, void*);
@@ -250,6 +253,7 @@ int ssl_connect(void* ssl) {
         if (r == 1) {
             reinterpret_cast<set_result_fn>(ex.set_verify_result)(ssl, X509_V_OK);
             PH_LOGD("[openssl_table] handshake completed with verification relaxed; verify result set to ok");
+            if (g_connected_hook) g_connected_hook(reinterpret_cast<void*>(ex.set_verify), ssl);
         }
         return r;
     }

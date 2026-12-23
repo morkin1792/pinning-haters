@@ -24,6 +24,7 @@
 #include "../log/log.h"
 #include "boringssl_table.h"
 #include "chain_swap.h"
+#include "openssl_table.h"
 #include "peer_chain.h"
 #include "tls_hooks.h"
 
@@ -247,6 +248,7 @@ void real_chain_init(int request_fd, bool real_chain) {
     g_cache = new std::map<std::string, const RealChain*>();
     g_conscrypt_stacks = new std::map<const RealChain*, const void*>();
     boringssl_table::set_session_cache_hook(&static_session_cache_objects);
+    openssl_table::set_connected_hook(&static_openssl_connected);
 }
 
 const RealChain* real_chain_for(const char* host, uint16_t port) {

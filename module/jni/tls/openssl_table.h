@@ -52,6 +52,10 @@ size_t locate_connect_slots(const got::Library& lib, bool* has_openssl, Exports*
 
 PatternResult install(const got::Library& lib);
 
+// real_chain: called after every finished client handshake, with an address inside the library the
+// connection belongs to. See tls/bundled_chain.cpp.
+void set_connected_hook(void (*fn)(void* inside, void* ssl));
+
 // The replacement for SSL_METHOD::ssl_connect. Public for the host test.
 int ssl_connect(void* ssl);
 

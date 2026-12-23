@@ -92,6 +92,7 @@ by the text; the companion adds the timestamp.
 | `module/jni/tls/bundled_tls.cpp` | App-bundled BoringSSL/OpenSSL, mbedTLS and wolfSSL replacements, libcurl's pin option. |
 | `module/jni/tls/http_engine.cpp` | Android's own Cronet: the interception CA in its test trust store, its pin method made a no-op. |
 | `module/jni/tls/jni_table.cpp` | Finds one native method's entry in a library's JNI registration table. |
+| `module/jni/tls/bundled_chain.cpp` | `real_chain` for an OpenSSL/BoringSSL the app ships, as shared libraries or (OpenSSL) linked in. |
 | `module/jni/tls/conscrypt_chain.cpp` | `real_chain` for a Conscrypt the app bundles. |
 | `module/jni/art/aot_fallback.cpp` | `stat`/`open`/`access` replacements hiding oat artifacts. |
 | `module/jni/art/art_api.cpp` | Cached `JavaVM`, `JNIEnv` for the current thread. |

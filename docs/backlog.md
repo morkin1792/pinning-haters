@@ -110,8 +110,6 @@ the device, beyond what is already covered or listed above:
 
 - **TLS written in Java**: BouncyCastle and Ktor's CIO engine are done (`bundled_tls`). Left: a
   BouncyCastle whose names were minified, and OpenJSSE.
-- **libcurl and OpenSSL linked statically into one library**: curl's own pinned-public-key check calls
-  the certificate getters directly. Done only where libcurl is a library of its own.
 - **Encrypted Client Hello**: dropped for Android's own TLS (Android 17). Chromium's stacks retry
   without it, by their source. Left: a TLS stack the app ships that insists on it; none seen yet.
 - Not taken, by the one-vendor rule or because they are not certificate checks: one company's own

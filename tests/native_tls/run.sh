@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# The mbedTLS and wolfSSL rows (tls/bundled_tls.cpp) against real shared builds: handshakes that fail
-# without the hooks and pass with them. Arguments: install prefixes, e.g. /usr.
+# Real handshakes against real builds of the TLS libraries apps ship. mbedTLS and wolfSSL rows
+# (tls/bundled_tls.cpp): refused without the hooks, accepted with them. OpenSSL (tls/bundled_chain.cpp):
+# the session carries the real chain after the swap. Arguments: install prefixes, e.g. /usr.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 jni=$here/../../module/jni
@@ -18,18 +19,24 @@ for _ in $(seq 50); do
 done
 ran=0
 for prefix in "$@"; do
-    for lib in mbedtls wolfssl; do
+    for lib in mbedtls wolfssl openssl; do
         [ -f "$prefix/include/$lib/ssl.h" ] || continue
+        code="$jni/tls/bundled_tls.cpp"
         case $lib in
             mbedtls) libs="-lmbedtls -lmbedx509 -lmbedcrypto" ;;
-            *) libs="-lwolfssl" ;;
+            wolfssl) libs="-lwolfssl" ;;
+            openssl)
+                code="$jni/tls/bundled_chain.cpp $jni/tls/chain_swap.cpp -fsanitize=address,undefined"
+                libs="-lssl -lcrypto"
+                ;;
         esac
         # shellcheck disable=SC2086
         "${CXX:-c++}" -std=c++20 -Wall -Wextra -g -Wl,-z,now -I"$jni" -I"$prefix/include" -L"$prefix/lib" \
-            -Wl,-rpath,"$prefix/lib" -o "$out/$lib" "$here/$lib.cpp" "$jni/tls/bundled_tls.cpp" \
+            -Wl,-rpath,"$prefix/lib" -o "$out/$lib" "$here/$lib.cpp" $code \
             "$jni/got/got_hook.cpp" $libs
-        "$out/$lib" "$port" "$out/other.pem"
+        # Imports bound at load, as bionic binds them.
+        LD_BIND_NOW=1 "$out/$lib" "$port" "$out/other.pem"
         ran=1
     done
 done
-[ "$ran" = 1 ] || echo "test_native_tls: no mbedTLS or wolfSSL found, skipped (docs/testing.md)"
+[ "$ran" = 1 ] || echo "test_native_tls: no TLS library with headers found, skipped (docs/testing.md)"

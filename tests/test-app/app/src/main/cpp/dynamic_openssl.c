@@ -2,7 +2,9 @@
 // The native pinning an app does by hand over a *shared* OpenSSL: handshake, then ask libssl for the
 // peer's certificates and compare public-key hashes with a pin list (what libcurl's
 // CURLOPT_PINNEDPUBLICKEY does). libtestdyn.so imports every OpenSSL function from the bundled
-// libssl.so / libcrypto.so, so each call is an import slot of this library.
+// libssl.so / libcrypto.so, so each call is an import slot of this library. build_manual.sh compiles the
+// same check into libtestossl.so too, with PINNED_CONNECT set: there OpenSSL is linked in and no call has
+// a slot, the case of a libcurl and an OpenSSL built into one library.
 #include <jni.h>
 #include <netdb.h>
 #include <openssl/evp.h>
@@ -48,8 +50,10 @@ static int pinned(X509* cert, const char* pins) {
     return cert && spki_pin(cert, pin) && strstr(pins, pin) != NULL;
 }
 
-JNIEXPORT jstring JNICALL Java_dev_pinninghaters_testapp_DynamicOpenSslCheck_connect(JNIEnv* env, jclass clazz,
-                                                                                    jstring jhost, jstring jpins) {
+#ifndef PINNED_CONNECT
+#define PINNED_CONNECT Java_dev_pinninghaters_testapp_DynamicOpenSslCheck_connect
+#endif
+JNIEXPORT jstring JNICALL PINNED_CONNECT(JNIEnv* env, jclass clazz, jstring jhost, jstring jpins) {
     (void)clazz;
     char out[700] = "";
     const char* host = (*env)->GetStringUTFChars(env, jhost, NULL);

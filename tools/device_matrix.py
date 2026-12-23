@@ -57,6 +57,7 @@ EXPECT = {
     # Untargeted it fails before its own check: the fixture's NSC pins the test host to a wrong key.
     "post_handshake_digest": (F, P, F, P),
     "static_openssl":        (F, P, P, P),
+    "static_openssl_pins":   (None, None, F, P),
     "dynamic_openssl":       (None, None, F, P),
     "cronet_pins":           (F, P, P, P),
     "http_engine_pins":      (F, P, P, P),  # SKIP where Android has no HttpEngine

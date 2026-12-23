@@ -58,6 +58,7 @@ if [ -n "$ndk" ] && [ -n "${OPENSSL_DIR:-}" ] && [ -f "$OPENSSL_DIR/libssl.a" ];
     mkdir -p "$out/lib/arm64-v8a"
     "$ndk"/toolchains/llvm/prebuilt/*/bin/clang --target=aarch64-linux-android30 -shared -fPIC -O2 -Wall \
         -I"$OPENSSL_DIR/include" -o "$out/lib/arm64-v8a/libtestossl.so" "$src/cpp/static_openssl.c" \
+        -DPINNED_CONNECT=Java_dev_pinninghaters_testapp_StaticOpenSslCheck_pinned "$src/cpp/dynamic_openssl.c" \
         -Wl,--whole-archive "$OPENSSL_DIR/libssl.a" "$OPENSSL_DIR/libcrypto.a" -Wl,--no-whole-archive -Wl,-Bsymbolic -lz
 fi
 # The same tree's shared libraries (present when OpenSSL was configured `shared`) for the

@@ -9,6 +9,7 @@
 #include <arpa/inet.h>
 #include <pthread.h>
 
+#include <iterator>
 #include <map>
 #include <string>
 #include <utility>
@@ -26,7 +27,13 @@
 // rewritten like every other bundled-TLS edge; the replacements return X509 objects parsed from
 // the real server's chain. The objects are made by the provider's own d2i_X509, found through the
 // provider's exports and imports, so they are native to whichever OpenSSL or BoringSSL build the app
-// carries. A library that links its TLS statically has no such slot and is not reached here.
+// carries.
+//
+// A library with OpenSSL linked in has no such slot: libcurl's pin check and the getter it calls are in
+// the same file. There the session is corrected instead. Every getter reads two members of SSL_SESSION
+// (`peer` and `peer_chain`), so after each finished handshake those two pointers are replaced by
+// objects parsed from the real chain. Only heap data changes, and the session owns the new objects as
+// it owned the old ones. The handshake itself is over by then, so its key exchange is unaffected.
 namespace ph::tls {
 
 void* orig_bundled_get_peer_certificate = nullptr;
@@ -39,6 +46,17 @@ namespace {
 
 constexpr int TLSEXT_NAMETYPE_host_name = 0;
 
+// What a session held before the swap. Another thread may be reading it at that moment (a resumed
+// session is shared), so it is freed only when this many more have followed. One ring per library:
+// its free functions are then only called while a connection of that library is running.
+struct Retired {
+    struct {
+        void* leaf;
+        void* stack;
+    } entries[32];
+    size_t next;
+};
+
 // One bundled TLS build: libssl's getters and the libcrypto it links against.
 struct Provider {
     uintptr_t ssl_bias;
@@ -50,6 +68,12 @@ struct Provider {
     void* (*sk_new_null)();
     size_t (*sk_push)(void* sk, void* p);  // int in OpenSSL, size_t in BoringSSL; the result is not used
     void* (*sk_value)(const void* sk, size_t i);
+    // For statically linked OpenSSL only; the other fields serve both.
+    void* (*get_session)(const void* ssl);
+    void* (*get1_leaf)(const void* ssl);
+    void* (*get0_chain)(const void* ssl);
+    void (*sk_pop_free)(void* sk, void (*free)(void*));
+    Retired* retired;
 };
 struct Objects {
     void* leaf;   // X509*, borrowed by callers of the get0 getter
@@ -78,6 +102,7 @@ const Provider* provider_for(void* getter) {
         if (p->ssl_bias == ssl.bias) return p->d2i_x509 ? p : nullptr;
     auto* p = new Provider{};
     p->ssl_bias = ssl.bias;
+    p->retired = new Retired{};
     g_providers->push_back(p);  // remembered even when unusable, so the search runs once
     export_of(ssl, "SSL_get_servername", nullptr, &p->get_servername);
     export_of(ssl, "SSL_get_fd", nullptr, &p->get_fd);
@@ -89,6 +114,10 @@ const Provider* provider_for(void* getter) {
     export_of(crypto, "OPENSSL_sk_push", "sk_push", &p->sk_push);
     export_of(crypto, "OPENSSL_sk_value", "sk_value", &p->sk_value);
     export_of(crypto, "i2d_X509", nullptr, &p->i2d_x509);
+    export_of(ssl, "SSL_get_session", nullptr, &p->get_session);
+    export_of(ssl, "SSL_get1_peer_certificate", "SSL_get_peer_certificate", &p->get1_leaf);
+    export_of(ssl, "SSL_get_peer_cert_chain", nullptr, &p->get0_chain);
+    export_of(crypto, "OPENSSL_sk_pop_free", nullptr, &p->sk_pop_free);
     decltype(p->d2i_x509) d2i;
     export_of(crypto, "d2i_X509", nullptr, &d2i);
     if (p->get_servername && p->x509_free && p->sk_new_null && p->sk_push) p->d2i_x509 = d2i;
@@ -101,13 +130,26 @@ void* parse(const Provider& p, const std::string& der) {
     return p.d2i_x509(nullptr, &in, static_cast<long>(der.size()));
 }
 
+// A new STACK_OF(X509) that owns its certificates, leaf first.
+void* parse_all(const Provider& p, const RealChain& chain) {
+    void* const sk = p.sk_new_null();
+    for (const std::string& der : chain.ders)
+        if (void* x = sk ? parse(p, der) : nullptr) p.sk_push(sk, x);
+    return sk;
+}
+
+std::string der_of(const Provider& p, const void* x509) {
+    const int len = x509 && p.i2d_x509 ? p.i2d_x509(x509, nullptr) : 0;
+    if (len <= 0) return {};
+    std::string der(static_cast<size_t>(len), '\0');
+    auto* end = reinterpret_cast<uint8_t*>(der.data());
+    return p.i2d_x509(x509, &end) == len ? der : std::string();
+}
+
 // An address the served leaf covers, when it covers one (chain_swap.h, leaf_ipv4).
 bool address_of(const Provider& p, const void* leaf, char* out, size_t out_size) {
-    const int len = leaf && p.i2d_x509 ? p.i2d_x509(leaf, nullptr) : 0;
-    if (len <= 0) return false;
-    std::vector<uint8_t> der(static_cast<size_t>(len));
-    uint8_t* end = der.data();
-    return p.i2d_x509(leaf, &end) == len && chain_swap::leaf_ipv4(der.data(), der.size(), out, out_size);
+    const std::string der = der_of(p, leaf);
+    return chain_swap::leaf_ipv4(reinterpret_cast<const uint8_t*>(der.data()), der.size(), out, out_size);
 }
 
 // The provider and the real chain for this connection, or false: hand back what libssl served.
@@ -139,9 +181,7 @@ Objects objects_for(const Provider* p, const RealChain* chain) {
     if (!o.leaf && !o.tried) {
         o.tried = true;  // a leaf the provider cannot parse is not retried (and its stack not rebuilt)
         o.leaf = parse(*p, chain->ders[0]);
-        o.stack = p->sk_new_null();
-        for (const std::string& der : chain->ders)
-            if (void* x = o.stack ? parse(*p, der) : nullptr) p->sk_push(o.stack, x);
+        o.stack = parse_all(*p, *chain);
     }
     const Objects out = o;
     pthread_mutex_unlock(&g_lock);
@@ -174,7 +214,44 @@ void* borrowed(void* orig, const void* ssl, bool stack) {
     return real ? real : served;
 }
 
+void retire(const Provider& p, void* leaf, void* stack) {
+    pthread_mutex_lock(&g_lock);
+    auto& entry = p.retired->entries[p.retired->next++ % std::size(p.retired->entries)];
+    std::swap(entry.leaf, leaf);
+    std::swap(entry.stack, stack);
+    pthread_mutex_unlock(&g_lock);
+    if (leaf) p.x509_free(leaf);
+    if (stack) p.sk_pop_free(stack, p.x509_free);
+}
+
 }  // namespace
+
+void static_openssl_connected(void* inside, void* ssl) {
+    pthread_mutex_lock(&g_lock);
+    const Provider* p = provider_for(inside);
+    pthread_mutex_unlock(&g_lock);
+    if (!p || !p->get_session || !p->get1_leaf || !p->get0_chain || !p->sk_pop_free) return;
+    void* const session = p->get_session(ssl);
+    void* const served = p->get1_leaf(ssl);
+    if (!served) return;
+    p->x509_free(served);  // the reference just taken; the session keeps its own
+    void* const served_stack = p->get0_chain(ssl);
+    const RealChain* chain;
+    // A resumed session already carries the real chain.
+    if (!session || !resolve(inside, ssl, served, false, &p, &chain) || der_of(*p, served) == chain->ders[0]) return;
+    constexpr size_t SESSION_SIZE = 0x400;  // `peer` sits near 0x1b0 in 1.1.1 and near 0x2b0 since 3.0
+    void** const leaf_slot = chain_swap::find_word(session, SESSION_SIZE, served);
+    void** const stack_slot = served_stack ? chain_swap::find_word(session, SESSION_SIZE, served_stack) : nullptr;
+    void* const leaf = leaf_slot && (stack_slot || !served_stack) ? parse(*p, chain->ders[0]) : nullptr;
+    if (!leaf) {
+        PH_LOGW("[peer_chain] static OpenSSL: the session does not have the known layout; chain left as served");
+        return;
+    }
+    __atomic_store_n(leaf_slot, leaf, __ATOMIC_RELEASE);
+    if (stack_slot) __atomic_store_n(stack_slot, parse_all(*p, *chain), __ATOMIC_RELEASE);
+    retire(*p, served, served_stack);
+    PH_LOGD("[peer_chain] static OpenSSL: the session now carries the real chain (%zu certificates)", chain->ders.size());
+}
 
 void* bundled_get_peer_certificate(const void* ssl) { return owned_leaf(orig_bundled_get_peer_certificate, ssl); }
 void* bundled_get1_peer_certificate(const void* ssl) { return owned_leaf(orig_bundled_get1_peer_certificate, ssl); }

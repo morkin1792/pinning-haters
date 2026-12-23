@@ -83,7 +83,9 @@ What runs, in order:
    the hooks and accepted with them. The runner uses the packages of the system (`libmbedtls-dev`,
    `libwolfssl-dev`; CI installs them) and any install prefix under `tools/reference-libs/native-tls/`
    (gitignored). Run by hand on mbedTLS 2.28.8, 2.28.10, 3.6.0, 3.6.5 and 4.3.0 and on wolfSSL 4.8.1,
-   5.6.6, 5.9.1 and 5.9.6.
+   5.6.6, 5.9.1 and 5.9.6. For OpenSSL (`libssl-dev`), the same script checks `real_chain` in the case of a
+   linked-in OpenSSL: after each handshake, new or resumed, the certificate getters must return the chain a
+   stand-in for the companion returns. Run by hand on 1.1.1w, 3.0.16, 3.4.1, 4.0.4 and 4.1.0.
 
 `ALL HOST TESTS PASSED` is the success line. CI runs this and the contract check in
 `.github/workflows/contract.yml` on every push.

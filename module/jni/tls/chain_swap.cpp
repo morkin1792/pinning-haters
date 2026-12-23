@@ -36,6 +36,7 @@ struct Buffer {
 };
 constexpr uint32_t REFCOUNT_SATURATED = 0xffffffff;  // CRYPTO_REFCOUNT_MAX
 constexpr size_t SESSION_SCAN = 0x200;                // certs sits near 0x88 in every build seen
+constexpr size_t SCAN_MAX = 0x800, SCAN_MIN = 0x100;
 constexpr size_t CERT_MIN = 64, CERT_MAX = 16384;
 
 // One TLV at p[0..n): tag, header length and content length. Definite lengths up to 3 bytes only.
@@ -133,16 +134,20 @@ bool leaf_ipv4(const uint8_t* der, size_t len, char* out, size_t out_size) {
     return ok;
 }
 
-void** find_certs_slot(void* session, const void* x509_method) {
-    uintptr_t words[SESSION_SCAN / sizeof(uintptr_t)];
-    size_t n = sizeof(words);
-    // The allocation may end before SESSION_SCAN bytes; a shorter read still covers the field.
-    while (n >= 0x100 && !safe_read(session, words, n)) n /= 2;
-    if (n < 0x100) return nullptr;
-    for (size_t i = 1; i < n / sizeof(uintptr_t); i++)
-        if (words[i] == reinterpret_cast<uintptr_t>(x509_method))
-            return reinterpret_cast<void**>(static_cast<uint8_t*>(session) + (i - 1) * sizeof(uintptr_t));
+void** find_word(void* object, size_t size, const void* value) {
+    uintptr_t words[SCAN_MAX / sizeof(uintptr_t)];
+    size_t n = size < sizeof(words) ? size : sizeof(words);
+    // The mapping may end before `size` bytes; a shorter read still covers the first members.
+    while (n >= SCAN_MIN && !safe_read(object, words, n)) n /= 2;
+    if (n < SCAN_MIN) return nullptr;
+    for (size_t i = 0; i < n / sizeof(uintptr_t); i++)
+        if (words[i] == reinterpret_cast<uintptr_t>(value)) return static_cast<void**>(object) + i;
     return nullptr;
+}
+
+void** find_certs_slot(void* session, const void* x509_method) {
+    void** const method = find_word(session, SESSION_SCAN, x509_method);
+    return method && method != session ? method - 1 : nullptr;
 }
 
 bool leaf_of(const void* stack, std::string* der) {

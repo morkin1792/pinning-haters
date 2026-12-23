@@ -34,6 +34,10 @@ bool leaf_dns_name(const uint8_t* der, size_t len, char* out, size_t out_size);
 // behind one certificate are taken to present the same chain, as with names in leaf_dns_name.
 bool leaf_ipv4(const uint8_t* der, size_t len, char* out, size_t out_size);
 
+// Address of the first pointer-sized member of `object` that holds `value`, looking at up to `size`
+// bytes (less when the memory ends earlier); nullptr when none does.
+void** find_word(void* object, size_t size, const void* value);
+
 // Address of SSL_SESSION::certs. The session keeps `certs` immediately before `x509_method`, and
 // the method table's address is known (the caller located it), so the word before the one that
 // holds that address is the slot. nullptr when the session does not carry the pointer.

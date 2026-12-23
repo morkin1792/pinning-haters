@@ -111,7 +111,8 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   version script) reports `static_openssl present=yes reachable=no reason=pattern_not_found`; that
   needs an inline hook (`balanced`, not shipped). Same for any library whose verify calls do not
   cross a library boundary and is neither BoringSSL nor OpenSSL. An app that checks the chain itself
-  after the handshake (`SSL_get_peer_certificate` plus a digest compare) is per-app work either way.
+  after the handshake (`SSL_get_peer_certificate` plus a digest compare) sees the real server's certificates with `real_chain`,
+  under the same condition: the build keeps its exports. `SSL_get0_verified_chain` still shows the proxy's.
 - **Apps on adopted storage** (`/mnt/expand/<uuid>/`) are not evicted by the companion and are
   reported with `reason=system_app`; the DEX path then relies on `aot.stat_hook_fallback` alone.
 - **Cronet.** Statically links BoringSSL, so the bundled-TLS slots do not exist; its own pin APIs
@@ -123,7 +124,8 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   Raising the tier changes the coverage lines, not what is installed (`docs/stealth-tiers.md`).
 - **libcurl `CURLOPT_PINNEDPUBLICKEY`** is dropped where the app sets it, when libcurl is a shared
   library and its caller another one. With libcurl linked into its caller there is no import to
-  rewrite and curl still compares the key itself; that needs an inline hook (`balanced`, not shipped).
+  rewrite and curl still compares the key itself. It then passes with `real_chain`, which shows curl the
+  real server's key; without `real_chain`, or with a linked-in OpenSSL that hides its exports, it fails.
 - **mbedTLS and wolfSSL.** Covered when the app ships them as libraries of their own. Linked into the
   app's library there is no import to rewrite. A pin the app compares by hand after the handshake
   (`mbedtls_ssl_get_peer_cert`, `wolfSSL_get_peer_certificate`) still sees the proxy's certificate.

@@ -68,7 +68,7 @@ release, so the module's own releases stay the default download. The APK files a
 | `custom_trustmanager`, `nsc_pins`, `untrusted_chain` | Java/Kotlin on Android's TLS: custom trust code, Network Security Config pins, a chain the phone does not trust |
 | `okhttp_pinner`, `okhttp_real_pins` | OkHttp's pinner (Retrofit, React Native); the second with the server's real pins |
 | `post_handshake_digest` | pinning written by hand in Java after the connection is up |
-| `static_openssl`, `dynamic_openssl` | native code over OpenSSL: built into the app's library, or shipped as shared libraries and pinned by hand |
+| `static_openssl`, `static_openssl_pins`, `dynamic_openssl` | native code over OpenSSL: built into the app's library, without and with keys pinned by hand, or shipped as shared libraries and pinned by hand |
 | `cronet_pins` | embedded Cronet with its own pins enforced |
 | `http_engine_pins` | the same through Android's own Cronet, `HttpEngine`; SKIP where Android has none (before 14) |
 | `webview` | a WebView page behind a chain the phone does not trust |
@@ -106,6 +106,7 @@ named app) settles.
 | `trust_proxy_ca` on Android 14+ (CA folder inside the Conscrypt APEX) and on KernelSU/Magisk | Verified on Android 11, APatch: the APEX folder does not exist there, and the mount and relabel ran in APatch's root domain. |
 | `http_engine` (Android 14+) | The pin entry is found in the libraries of the Android 14, 15, 16 and 17 images, and the JNI part passes on a desktop Java VM against stand-ins for both class layouts. Never run on a phone. Check: `http_engine_pins`, on 17 above all, where the system loads the library before the module runs. |
 | Encrypted client hello (Android 17) | The import exists on the Android 17 image and not on 16 and earlier. Never run on a phone. |
+| `real_chain` for OpenSSL linked into the app's library | Passes on the host with OpenSSL 1.1.1 to 4.1. Never run on a phone. Check: `static_openssl_pins`. |
 | TLS written in Java or Kotlin, libcurl's pin | BouncyCastle and Ktor patch correctly in the fixture and in the published libraries, minified Ktor included. No app or test app using them was run on a phone. |
 
 ## Results

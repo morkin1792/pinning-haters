@@ -357,7 +357,8 @@ What each stack gets:
 | Conscrypt bundled by the app, or installed by Play services | real chain; tested on a desktop Java VM, not yet seen on a device |
 | WebView, Cronet | not yet: Chromium reads the chain in its own code; the `chromium` patch still makes them connect |
 | OpenSSL/BoringSSL the app ships as shared libraries (`libssl.so` next to libcurl, gRPC or the app's own code): the certificate getters a native pin check calls, `SSL_get_peer_certificate`, `SSL_get1_peer_certificate`, `SSL_get0_peer_certificate`, `SSL_get_peer_cert_chain`, `SSL_get0_verified_chain` | real chain, as X509 objects parsed by the bundled library's own `d2i_X509` |
-| TLS linked statically into the app's library (OpenSSL, or BoringSSL used through its custom-verify API), mbedTLS, wolfSSL, Go, Rust, Unity, Mono | not yet; the existing overrides still apply where they exist |
+| OpenSSL linked into the app's own library, also together with libcurl (whose pinned-key check then sees the real server's key) | real chain, when `static_openssl` reaches the library, which means the build kept its exports; not yet seen on a device. `SSL_get0_verified_chain`, and checks made while the handshake is still running, see the proxy's |
+| BoringSSL linked statically and used through its custom-verify API, mbedTLS, wolfSSL, Go, Rust, Unity, Mono | not yet; the existing overrides still apply where they exist |
 
 The fetch is the feature's one cost: the phone connects to each server itself, outside the
 interception proxy, and the server sees that connection. `real_chain_proxy` sends the fetch through a

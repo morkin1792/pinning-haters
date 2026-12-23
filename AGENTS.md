@@ -1124,7 +1124,7 @@ still runs, so this is the wrap again), calls the original, and stores `X509_V_O
 
 - **Located through exports, never by heuristic.** `TLS_client_method` is decoded (ADRP+ADD), and the
   decoded address is accepted only if it starts with `TLS_ANY_VERSION` and an option mask of
-  `SSL_OP_NO_SSLv3` (1.1.1) or 0 (3.x), with `ssl_connect` and `ssl_accept` both pointing into code.
+  `SSL_OP_NO_SSLv3` (1.1.1) or 0 (3.x, 4.x), with `ssl_connect` and `ssl_accept` both pointing into code.
   `SSL_set_verify`, `SSL_get_verify_callback` and `SSL_set_verify_result` come from the same symbol
   table (`got::find_export`, DT_HASH or DT_GNU_HASH). A build that hides them reports
   `pattern_not_found`, which is the honest answer: the inline alternative is `balanced` and unbuilt.
@@ -1402,10 +1402,32 @@ import slots of the calling library, the edge the bundled-TLS rows already use. 
 - **The port is real.** The redirect is DNAT, so `getpeername` on the SSL's fd reports the server's
   own port.
 - With `real_chain` off these rows print nothing; the conscrypt row already names the switch.
-- Statically linked OpenSSL has no slot and no table member that parses the chain; not reached.
+- Statically linked OpenSSL has no slot and no table member that parses the chain. See the next entry.
 
 Verified on the K20: `dynamic_openssl` (OpenSSL 3.4.1 shared, SPKI pins over
 `SSL_get_peer_cert_chain`, both leaf getters) FAILs with `real_chain: false`, PASSes with `true`.
+
+### `real_chain` for a statically linked OpenSSL: correct the session, not the getters (2026-12-22)
+
+libcurl's pin check, or the app's own, calls `SSL_get1_peer_certificate` inside the same library, so there
+is nothing to redirect. All those getters read two members of `SSL_SESSION`, `peer` and `peer_chain`. The
+wrapped `ssl_connect` (`static_openssl`) already runs at the end of every handshake; it now also replaces
+those two pointers (`static_openssl_connected`, `tls/bundled_chain.cpp`). Heap data only. Decisions:
+
+- **The members are found by value**: ask the getters for the two pointers, then look for them in the
+  session. No offsets per version (0x1b0 in 1.1.1, 0x2b0 since 3.0). Not found: chain left as served.
+- **After the handshake, never during it**: until then the served key is needed to check the handshake's
+  own signature.
+- **The session owns the new objects**, as it owned the old ones, so a session copied for TLS 1.3 tickets
+  or kept by the app for later carries the real chain by itself.
+- **The old objects are freed late**, when 32 more have been replaced in the same library: a resumed
+  session can be read by another thread at that moment.
+- Not reached: `SSL_get0_verified_chain` (kept in the connection, not in the session) and builds that hide
+  their exports, the condition `static_openssl` already has.
+
+Tested on the host with real TLS 1.2 and 1.3 handshakes, new and resumed, under the address sanitizer, on
+1.1.1w, 3.0.16, 3.4.1, 4.0.4 and 4.1.0 (`tests/native_tls/openssl.cpp`). Device check pending:
+`static_openssl_pins`.
 
 ### `real_chain` for a bundled Conscrypt: the JNI registration table again (2026-12-22)
 
@@ -1741,4 +1763,4 @@ source retries without it when the server did not negotiate it.
 - Unlike the conscrypt wrap, the app's check does not run here. A wrapper that runs it and drops the
   exception would need new code in the DEX, which the in-place patch cannot add.
 - **libcurl's pinned key** is dropped in the caller's import of `curl_easy_setopt`. The option numbers
-  are part of libcurl's ABI. libcurl linked into its caller has no such import.
+  are part of libcurl's ABI. libcurl linked into its caller has no such import; there `real_chain` answers its pin check.
