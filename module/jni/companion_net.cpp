@@ -31,12 +31,15 @@ namespace {
 
 constexpr int NET_TIMEOUT_S = 4;
 
+// The kernel takes the unspecified address (0.0.0.0, ::) for loopback when it connects.
 bool is_loopback(const sockaddr* sa) {
+    const auto v4 = [](uint8_t first) { return first == 127 || first == 0; };
     if (sa->sa_family == AF_INET)
-        return (ntohl(reinterpret_cast<const sockaddr_in*>(sa)->sin_addr.s_addr) >> 24) == 127;
+        return v4(static_cast<uint8_t>(ntohl(reinterpret_cast<const sockaddr_in*>(sa)->sin_addr.s_addr) >> 24));
     if (sa->sa_family == AF_INET6) {
         const in6_addr& a = reinterpret_cast<const sockaddr_in6*>(sa)->sin6_addr;
-        return IN6_IS_ADDR_LOOPBACK(&a) || (IN6_IS_ADDR_V4MAPPED(&a) && a.s6_addr[12] == 127);
+        return IN6_IS_ADDR_LOOPBACK(&a) || IN6_IS_ADDR_UNSPECIFIED(&a) ||
+               (IN6_IS_ADDR_V4MAPPED(&a) && v4(a.s6_addr[12]));
     }
     return false;
 }

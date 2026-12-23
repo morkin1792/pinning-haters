@@ -251,6 +251,23 @@ int main() {
     relay::stop(10001);
     CHECK(net::connect_proxy(other, net::deadline_in(2000), &error) < 0);
 
+    // A name the app chose never leads to this phone's own services; the configured proxy may.
+    const int own = socket(AF_INET6, SOCK_STREAM, 0);
+    const int off = 0;
+    sockaddr_in6 any{};
+    any.sin6_family = AF_INET6;
+    socklen_t any_len = sizeof(any);
+    CHECK(setsockopt(own, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off)) == 0 &&
+          bind(own, reinterpret_cast<sockaddr*>(&any), sizeof(any)) == 0 && listen(own, 8) == 0 &&
+          getsockname(own, reinterpret_cast<sockaddr*>(&any), &any_len) == 0);
+    const uint16_t port = ntohs(any.sin6_port);
+    for (const char* host : {"localhost", "127.0.0.1", "127.1.2.3", "0.0.0.0", "0", "::", "::1", "::ffff:127.0.0.1", "::ffff:0.0.0.0"})
+        CHECK(net::connect_to(host, port, net::deadline_in(2000), &error) < 0);
+    fd = net::connect_proxy("127.0.0.1:" + std::to_string(port), net::deadline_in(2000), &error);
+    CHECK(fd >= 0);
+    close(fd);
+    close(own);
+
     printf("test_relay: %d checks passed\n", checks);
     return 0;
 }
