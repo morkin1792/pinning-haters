@@ -3,7 +3,7 @@
 # Repeatable device checks for a rooted test phone reachable over adb. Every subcommand is one of
 # the steps docs/testing.md asks for before a release; they were run by hand on the Redmi K20 first.
 #
-#   PH_DEVICE=192.168.1.253:5555 PH_PIN=909090 tools/device_test.sh <subcommand> [args]
+#   PH_DEVICE=<serial> PH_PIN=<lock screen pin> tools/device_test.sh <subcommand> [args]
 #
 #   install <arm64-v8a.so>      push through a NEW inode (never cp over the live file), reboot, unlock
 #   unlock                      wake, swipe, type PH_PIN
@@ -112,7 +112,7 @@ dnat)
     ;;
 maps)
     pkg=${2:?package}
-    su "pid=\$(pidof $pkg | cut -d\" \" -f1); [ -n \"\$pid\" ] && grep -E 'pinning_haters|zygisk' /proc/\$pid/maps | awk '{print \$2, \$6}' | sort | uniq -c || echo not-running"
+    su "pid=\$(pidof $pkg | cut -d\" \" -f1); [ -n \"\$pid\" ] && grep -E \"pinning_haters|zygisk\" /proc/\$pid/maps | cut -d\" \" -f2,6- | tr -s \" \" | sort | uniq -c || echo not-running"
     ;;
 *) sed -n 2,20p "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
