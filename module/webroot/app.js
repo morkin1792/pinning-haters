@@ -212,9 +212,10 @@ async function loadBrowser() {
   } catch (_) { browser = null; }
 }
 
-// A root manager's "hide root from this app" list also keeps every Zygisk module out of the app: a
-// targeted app on that list gets nothing, silently. APatch keeps the list in package_config
-// (pkg,exclude,...), Magisk in its DenyList.
+// A root manager's "hide root from this app" list can also keep every Zygisk module out of the app: a
+// targeted app on that list then gets nothing, silently. APatch keeps the list in package_config
+// (pkg,exclude,...), Magisk in its DenyList. KernelSU's "unmount modules" is on for every app by
+// default, so it is not read here.
 async function loadExcluded() {
   const found = new Set();
   try {
@@ -395,7 +396,7 @@ function renderTargets() {
 
     const hidden = el('p', 'hint');
     hidden.hidden = !excluded.has(name);
-    hidden.textContent = 'Your root manager excludes this app from modules (APatch: Exclude, Magisk: DenyList), so nothing on this page reaches it. Take it off that list to intercept it.';
+    hidden.textContent = 'Your root manager excludes this app from modules (APatch: Exclude, Magisk: DenyList), so most likely nothing on this page reaches it. If it has no log after a launch, take it off that list.';
 
     const body = el('div', 'body');
     body.append(
