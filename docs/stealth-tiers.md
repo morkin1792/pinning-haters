@@ -7,7 +7,7 @@ per-package override.
 
 ## Definitions
 
-| Tier | Primitives permitted (numbers from `docs/detection-model.md`) | Status in v0.2.0 |
+| Tier | Primitives permitted (numbers from `docs/detection-model.md`) | Status |
 |---|---|---|
 | `max` (default) | 1 DEX patch, 2 companion-side file operations, 3 GOT in system libraries, 4 GOT-class pointer writes in app-private libraries only for bundled TLS (import slots, and the BoringSSL method table of `libflutter.so` or any other statically linked BoringSSL) | implemented |
 | `balanced` | `max` + 5 inline `.text` hooks in system and app libraries | no backend yet; no table entry needs one today (Flutter turned out to be reachable without it) |

@@ -61,7 +61,7 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   boundary for the `balanced` tier's future CRC countermeasures, not a gap that will be quietly
   closed; it would need a separate kernel-module component.
 
-## Out of reach in v0.2.0 (tier or phase boundary)
+## Out of reach today (tier or phase boundary)
 
 - **Pinning written in Dart** (Dio's `validateCertificate`, a comparison of
   `HttpClientResponse.certificate` or `SecureSocket.peerCertificate`) is AOT-compiled into
@@ -125,7 +125,7 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
 - **Cronet** verifies chains in Java, which is patched (`chromium`), and its pins are dropped in Java
   and in its native library (`cronet_pins`, `cronet`). A Cronet whose verifier an app's shrinker
   reshaped in a way the patch does not know reports `no_callee`; the two shapes seen so far are known.
-- **The `balanced` and `compat` tiers themselves.** No inline or pattern backend ships in v0.2.0.
+- **The `balanced` and `compat` tiers themselves.** Neither has a backend yet.
   Raising the tier changes the coverage lines, not what is installed (`docs/stealth-tiers.md`).
 - **libcurl `CURLOPT_PINNEDPUBLICKEY`** is dropped where the app sets it, when libcurl is a shared
   library and its caller another one. With libcurl linked into its caller there is no import to

@@ -56,7 +56,7 @@ Every line starts with `[coverage] surface=<name>` followed by `present=` and, w
 
 | `reason` | Meaning | What to do |
 |---|---|---|
-| `tier` | The entry's `min_tier` is above the package's effective tier. | Set `packages.<pkg>.stealth` to the `required_tier` shown, for that package only (`docs/stealth-tiers.md`). In v0.2.0 that will turn this into `backend_unavailable`, below. |
+| `tier` | The entry's `min_tier` is above the package's effective tier. | Set `packages.<pkg>.stealth` to the `required_tier` shown, for that package only (`docs/stealth-tiers.md`). Today that will turn this into `backend_unavailable`, below. |
 | `backend_unavailable` | The tier permits the entry but the hook style (`inline`, `pattern`) has no implementation in this release. | Nothing you can configure. This is Phase 1.5 work; the line exists so the gap is visible. |
 | `surface_disabled` | The entry's surface group is switched off in `surfaces`. | Turn the corresponding `surfaces.*` key back on. |
 | `aot.stat_hook_fallback=false` | The in-process oat-hiding hooks are disabled by config. | Only matters if eviction did not succeed (`oat_evicted=0` in the `[init]` line). Re-enable `aot.stat_hook_fallback`. |
@@ -158,7 +158,7 @@ These lines are normal and are not errors:
 4. **Does the app use OkHttp with a `CertificatePinner`?** Look for the `okhttp_pinner` line. Missing:
    see the previous section. `reachable=yes applied=N/M` with `N >= 1`: the pinner is gone.
 5. **Any marker lines** (`dart_pinning`, `go_tls`, `rust_tls`, all with `reachable=no`)? The
-   app's own TLS stack is out of reach at this tier and, in v0.2.0, at any tier. The line names the
+   app's own TLS stack is out of reach at this tier and, today, at any tier. The line names the
    tier that will reach it once the backend exists (`docs/stealth-tiers.md`).
 6. **`bundled_tls present=no` while the app clearly uses native networking?** The app's TLS library
    has no import slots for the verify symbols (statically linked, stripped, same-library calls).
