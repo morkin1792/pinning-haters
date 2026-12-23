@@ -104,6 +104,17 @@ const JavaTarget kJavaTargets[] = {
      "(Z)Lorg/chromium/net/impl/CronetEngineBuilderImpl;", RETURN_THIS, Tier::MAX, SurfaceId::CRONET_PINS,
      "Cronet CronetEngineBuilderImpl.enablePublicKeyPinningBypassForLocalTrustAnchors"},
 
+    // rustls-platform-verifier, the usual way a Rust library trusts what Android trusts: rustls hands the
+    // chain to this class over JNI and does the rest itself, the host name included. It builds its own
+    // TrustManager over the system and user CAs and calls checkServerTrusted on it directly, so no
+    // conscrypt hook sees the question, and it then asks for revocation information, which a proxy's
+    // certificate does not carry. The Rust side looks the class up by name, so apps keep its name.
+    {"Lorg/rustls/platformverifier/CertificateVerifier;", "verifyCertificateChain",
+     "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BJ[[B)"
+     "Lorg/rustls/platformverifier/VerificationResult;",
+     RETURN_OK_RESULT, Tier::MAX, SurfaceId::RUST_TLS, "rustls-platform-verifier CertificateVerifier.verifyCertificateChain",
+     "(Lorg/rustls/platformverifier/StatusCode;Ljava/lang/String;)V", "Ok"},
+
     // Pin-failure reporting. The conscrypt wrap keeps the TrustManager running and only discards its
     // verdict, so TrustKit's PinningTrustManager still records the "failure" and hands it to its
     // reporter, which POSTs the served chain (the proxy's CA included) to every report-uri, by default

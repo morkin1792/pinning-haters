@@ -10,6 +10,8 @@
 
 #include <string.h>
 
+#include <string>
+
 namespace ph::dex {
 
 namespace {
@@ -27,7 +29,7 @@ Template template_for(ReplacementKind kind) {
         case ReplacementKind::RETURN_FALSE: return {{CONST4_V0_0_UNIT, RETURN_V0_UNIT}, 2, 1};
         case ReplacementKind::RETURN_THIS: break;  // needs the code item: see patch_code_item
         case ReplacementKind::INTERCEPTOR_PROCEED:
-        case ReplacementKind::RETURN_NEW_INSTANCE:
+        case ReplacementKind::RETURN_OK_RESULT:
         case ReplacementKind::CHROMIUM_TRUST_LEAF:
         case ReplacementKind::DROP_CALL: break;  // handled by their own functions
     }
@@ -300,38 +302,30 @@ PatchResult patch_code_item_interceptor(CodeItem* code, size_t bytes_available, 
     return PatchResult::OK;
 }
 
-PatchResult patch_code_item_new_instance(CodeItem* code, size_t bytes_available, uint32_t type_idx,
-                                         uint32_t ctor_method, bool int_arg) {
+PatchResult patch_code_item_ok_result(CodeItem* code, size_t bytes_available, uint32_t result_type,
+                                      uint32_t ok_field, uint32_t ctor_method) {
     if (bytes_available < sizeof(CodeItem)) return PatchResult::MALFORMED;
     const size_t units = code->insns_size;
     if (units > (bytes_available - sizeof(CodeItem)) / sizeof(uint16_t)) return PatchResult::MALFORMED;
-    const uint16_t args = int_arg ? 2 : 1;  // `this` plus the int
-    const size_t needed = int_arg ? NEW_INSTANCE_MAX_UNITS : NEW_INSTANCE_MAX_UNITS - 1;
-    if (units < needed) return PatchResult::TOO_SMALL;
-    if (code->registers_size < args || code->outs_size < args) return PatchResult::NO_REGISTERS;
-    if (type_idx > 0xffff || ctor_method > 0xffff) return PatchResult::NO_CALLEE;
+    if (units < RETURN_OK_RESULT_UNITS) return PatchResult::TOO_SMALL;
+    if (code->registers_size < 3 || code->outs_size < 3) return PatchResult::NO_REGISTERS;  // `this`, status, message
+    if (result_type > 0xffff || ok_field > 0xffff || ctor_method > 0xffff) return PatchResult::NO_CALLEE;
 
-    uint16_t program[NEW_INSTANCE_MAX_UNITS];
-    size_t n = 0;
-    program[n++] = unit_11x(OPCODE_NEW_INSTANCE, 0);  // new-instance v0, type
-    program[n++] = static_cast<uint16_t>(type_idx);
-    if (int_arg) program[n++] = unit_11n(OPCODE_CONST_4, 1, 0);  // const/4 v1, #0
-    program[n++] = unit_11x(OPCODE_INVOKE_DIRECT_RANGE, static_cast<uint8_t>(args));  // invoke-direct/range {v0..}, <init>
-    program[n++] = static_cast<uint16_t>(ctor_method);
-    program[n++] = 0;  // CCCC = v0
-    program[n++] = RETURN_OBJECT_V0_UNIT;
-
-    // const/4 (int form only) and return-object cannot throw.
-    SafeSlot safe[2];
-    size_t safe_count = 0;
-    if (int_arg) safe[safe_count++] = {2, 1};
-    safe[safe_count++] = {static_cast<uint16_t>(n - 1), 1};
+    const uint16_t program[RETURN_OK_RESULT_UNITS] = {
+        unit_11x(OPCODE_NEW_INSTANCE, 0), static_cast<uint16_t>(result_type),              // new-instance v0, Result
+        unit_11x(OPCODE_SGET_OBJECT, 1), static_cast<uint16_t>(ok_field),                  // sget-object v1, Status.OK
+        unit_11n(OPCODE_CONST_4, 2, 0),                                                    // const/4 v2, #0
+        unit_11x(OPCODE_INVOKE_DIRECT_RANGE, 3), static_cast<uint16_t>(ctor_method), 0,  // invoke-direct/range {v0..v2}, <init>
+        RETURN_OBJECT_V0_UNIT,                                                             // return-object v0
+    };
+    // const/4 and return-object cannot throw.
+    const SafeSlot safe[2] = {{4, 1}, {8, 1}};
     // tries[] and the handler list first: relocate_tries fails before it writes anything, and the
     // program must not land over a method whose try ranges still point into the old code.
-    if (const PatchResult r = relocate_tries(code, bytes_available, n, safe, safe_count); r != PatchResult::OK) return r;
+    if (const PatchResult r = relocate_tries(code, bytes_available, RETURN_OK_RESULT_UNITS, safe, 2); r != PatchResult::OK) return r;
     uint16_t* insns = insns_of(code);
-    memcpy(insns, program, n * sizeof(uint16_t));
-    for (size_t i = n; i < units; i++) insns[i] = OP_NOP;
+    memcpy(insns, program, sizeof(program));
+    for (size_t i = RETURN_OK_RESULT_UNITS; i < units; i++) insns[i] = OP_NOP;
     return PatchResult::OK;
 }
 
@@ -476,16 +470,18 @@ PatchResult patch_method(const View& v, const EncodedMethod& m, const JavaTarget
             return patch_code_item_chromium(code, available, static_cast<uint32_t>(add_root),
                                             static_cast<uint32_t>(inner), droppable);
         }
-        case ReplacementKind::RETURN_NEW_INSTANCE: {
-            const bool int_arg = target.aux_ctor && strcmp(target.aux_ctor, "(I)V") == 0;
-            if (!target.aux_type || !target.aux_ctor || (!int_arg && strcmp(target.aux_ctor, "()V") != 0))
-                return PatchResult::NO_CALLEE;
-            const int32_t type_string = v.find_string(target.aux_type);
+        case ReplacementKind::RETURN_OK_RESULT: {
+            const char* result = strchr(signature, ')');  // the return type ends the signature
+            const char* status_end = target.result_ctor ? strchr(target.result_ctor, ';') : nullptr;
+            if (!result || !status_end || !target.ok_status) return PatchResult::NO_CALLEE;
+            const std::string status(target.result_ctor + 1, status_end + 1);
+            const int32_t type_string = v.find_string(++result);
             const int32_t type_idx = type_string < 0 ? -1 : v.find_type(static_cast<uint32_t>(type_string));
-            const int32_t ctor = v.find_method(target.aux_type, "<init>", target.aux_ctor);
-            if (type_idx < 0 || ctor < 0) return PatchResult::NO_CALLEE;
-            return patch_code_item_new_instance(code, available, static_cast<uint32_t>(type_idx),
-                                                static_cast<uint32_t>(ctor), int_arg);
+            const int32_t field = v.find_field(status.c_str(), target.ok_status, status.c_str());
+            const int32_t ctor = v.find_method(result, "<init>", target.result_ctor);
+            if (type_idx < 0 || field < 0 || ctor < 0) return PatchResult::NO_CALLEE;
+            return patch_code_item_ok_result(code, available, static_cast<uint32_t>(type_idx), static_cast<uint32_t>(field),
+                                             static_cast<uint32_t>(ctor));
         }
         case ReplacementKind::INTERCEPTOR_PROCEED: {
             const int32_t request = v.find_method("Lokhttp3/Interceptor$Chain;", "request", "()Lokhttp3/Request;");

@@ -59,6 +59,48 @@ bool tlv(const uint8_t* p, size_t n, uint8_t* tag, size_t* hdr, size_t* len) {
 
 }  // namespace
 
+bool is_name(const Bytes& der) {
+    if (!der.len) return false;
+    for (size_t off = 0, hdr, n; off < der.len; off += hdr + n) {  // a SET per name component
+        uint8_t tag;
+        if (!tlv(der.data + off, der.len - off, &tag, &hdr, &n) || tag != 0x31) return false;
+    }
+    return true;
+}
+
+bool is_public_key(const Bytes& der) {
+    uint8_t tag;
+    size_t hdr, n;
+    if (!tlv(der.data, der.len, &tag, &hdr, &n) || tag != 0x30) return false;  // the algorithm
+    const size_t off = hdr + n;
+    return tlv(der.data + off, der.len - off, &tag, &hdr, &n) && tag == 0x03 && off + hdr + n == der.len;  // the key's bits
+}
+
+bool subject_and_key(const Bytes& certificate, Bytes* subject, Bytes* key) {
+    uint8_t tag;
+    size_t hdr, n;
+    const uint8_t* p = certificate.data;
+    if (!tlv(p, certificate.len, &tag, &hdr, &n) || tag != 0x30 || hdr + n != certificate.len) return false;
+    p += hdr;
+    if (!tlv(p, n, &tag, &hdr, &n) || tag != 0x30) return false;  // the part that is signed
+    p += hdr;
+    size_t left = n;
+    // An optional [0] version, then serial, signature algorithm, issuer, validity, subject, key.
+    static const uint8_t expected[] = {0x02, 0x30, 0x30, 0x30, 0x30, 0x30};
+    Bytes parts[sizeof(expected)];
+    for (size_t i = 0; i < sizeof(expected);) {
+        if (!tlv(p, left, &tag, &hdr, &n)) return false;
+        if (tag == expected[i]) parts[i++] = {p + hdr, n};
+        else if (tag != 0xa0 || i != 0) return false;
+        p += hdr + n;
+        left -= hdr + n;
+    }
+    if (!is_name(parts[4]) || !is_public_key(parts[5])) return false;
+    if (subject) *subject = parts[4];
+    if (key) *key = parts[5];
+    return true;
+}
+
 bool safe_read(const void* addr, void* out, size_t len) {
     iovec local{out, len};
     iovec remote{const_cast<void*>(addr), len};

@@ -7,6 +7,10 @@ All notable changes to pinning-haters are recorded here. The format follows
 
 ### Added
 
+- `rust_tls` is no longer only a marker: Rust apps that trust the public root list compiled into their
+  library (`webpki-roots`, `webpki-root-certs`) accept the proxy, because its CA takes the place of one
+  little-used entry; apps that use `rustls-platform-verifier` have its Java check patched. Tested on the
+  host with TLS handshakes and on published Android libraries; not yet seen on a device.
 - `bundled_tls` covers mbedTLS and wolfSSL when the app ships them as libraries of their own. Tested
   with TLS 1.2 and 1.3 handshakes on the host (mbedTLS 2.28 to 4.3, wolfSSL 4.8 to 5.9); not yet seen
   on a device.

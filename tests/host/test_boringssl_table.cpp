@@ -21,6 +21,8 @@
 #include "tls/conscrypt_chain.h"
 #include "tls/http_engine.h"
 #include "tls/openssl_table.h"
+#include "tls/peer_chain.h"
+#include "tls/rust_roots.h"
 #include "tls/tls_hooks.h"
 
 using namespace ph;
@@ -32,7 +34,21 @@ void coverage(SurfaceId, const char*, ...) {}
 }  // namespace ph::log
 namespace ph::tls {
 const RealChain* real_chain_for(const char*, uint16_t) { return nullptr; }  // tests/conscrypt has one
+
+// The least a certificate needs to have a subject and a public key.
+static std::string der(uint8_t tag, const std::string& content) {
+    return std::string{static_cast<char>(tag), static_cast<char>(content.size())} + content;
 }
+static std::string small_ca(const char* name) {
+    const std::string algorithm = der(0x30, der(0x06, "\x2b\x65\x70")), subject = der(0x30, der(0x31, der(0x0c, name)));
+    return der(0x30, der(0x30, der(0xa0, der(0x02, "\x02")) + der(0x02, "\x01") + algorithm + subject + der(0x30, "") + subject +
+                                   der(0x30, algorithm + der(0x03, "key"))));
+}
+const RealChain* interception_cas() {
+    static const RealChain cas{{small_ca("first CA"), small_ca("second CA")}};
+    return &cas;
+}
+}  // namespace ph::tls
 
 static int checks = 0;
 #define CHECK(cond)                                                          \
@@ -130,7 +146,7 @@ static int jni_tables() {
 
 // CONSCRYPT: a BoringSSL that also registers Conscrypt's native methods.
 // SHARED: OpenSSL's own libssl.so and libcrypto.so, or BoringSSL's libcrypto.so. No backend here may claim one.
-enum class Expect { BORINGSSL, CONSCRYPT, OPENSSL, HTTP_ENGINE, SHARED };
+enum class Expect { BORINGSSL, CONSCRYPT, OPENSSL, HTTP_ENGINE, SHARED, RUST };
 
 // Loads an ELF file the way the dynamic linker would lay it out, enough for read-only scanning.
 static int locate_in_file(const char* path, Expect expect) {
@@ -251,6 +267,27 @@ static int locate_in_file(const char* path, Expect expect) {
     lib.phdr = ph;
     lib.phnum = eh->e_phnum;
     snprintf(lib.path, sizeof(lib.path), "%s", path);
+    if (expect == Expect::RUST) {
+        // How many places in the relocated data point into the CA; each has its length next to it.
+        const auto uses = [&](const std::string& ca) {
+            const auto from = reinterpret_cast<uintptr_t>(ca.data());
+            size_t n = 0;
+            for (const uintptr_t* w = reinterpret_cast<uintptr_t*>(region); w + 1 < reinterpret_cast<uintptr_t*>(region + span / 8 * 8); w++)
+                n += *w >= from && *w < from + ca.size() && w[1] <= ca.size();
+            return n;
+        };
+        const auto& cas = tls::interception_cas()->ders;
+        CHECK(rust_roots::install(lib) == PatternResult::APPLIED);
+        const size_t each = uses(cas[0]);
+        CHECK(each >= 1 && uses(cas[1]) == each);
+        CHECK(rust_roots::install(lib) == PatternResult::APPLIED);  // the same places again, no more
+        CHECK(uses(cas[0]) == each && uses(cas[1]) == each);
+        printf("%s: %zu pointers to each CA\n", path, each);
+        munmap(region, span);
+        munmap(file, st.st_size);
+        return 0;
+    }
+    CHECK(rust_roots::install(lib) == PatternResult::ABSENT);
     void** const pins = http_engine::locate_add_pkp_slot(lib);
     CHECK((pins != nullptr) == (expect == Expect::HTTP_ENGINE));
     if (pins) {
@@ -349,6 +386,15 @@ static int locate_in_file(const char* path, Expect expect) {
 int chain_swap_checks() {
     using namespace chain_swap;
     char host[64];
+    // The certificate reader behind tls/rust_roots.cpp: one well-formed certificate or nothing.
+    const std::string& ca = tls::interception_cas()->ders[0];
+    const auto* bytes = reinterpret_cast<const uint8_t*>(ca.data());
+    Bytes subject, key;
+    CHECK(subject_and_key({bytes, ca.size()}, &subject, &key));
+    CHECK(std::string(reinterpret_cast<const char*>(subject.data) + 4, subject.len - 4) == "first CA");
+    CHECK(key.len == 12 && key.data + key.len == bytes + ca.size());
+    for (size_t n = 0; n < ca.size(); n++) CHECK(!subject_and_key({bytes, n}, nullptr, nullptr));
+    CHECK(!is_name(key) && !is_public_key(subject) && !is_name({bytes, 0}) && !is_public_key({bytes, 0}));
     // subjectAltName extension: OID, OCTET STRING, GeneralNames { dNSName "example.com" }.
     const uint8_t san[] = {0x30, 0x16, 0x06, 0x03, 0x55, 0x1d, 0x11, 0x04, 0x0f, 0x30, 0x0d, 0x82, 0x0b,
                            'e',  'x',  'a',  'm',  'p',  'l',  'e',  '.',  'c',  'o',  'm'};
@@ -431,6 +477,10 @@ int main(int argc, char** argv) {
         }
         if (strcmp(argv[i], "--conscrypt") == 0) {
             expect = Expect::CONSCRYPT;
+            continue;
+        }
+        if (strcmp(argv[i], "--rust") == 0) {
+            expect = Expect::RUST;
             continue;
         }
         libraries++;

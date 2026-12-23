@@ -1,0 +1,22 @@
+# A library with the three forms in which Rust apps carry the public root list (tls/rust_roots.h).
+[package]
+name = "rust_roots_fixture"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+webpki-root-certs = "1"
+rustls_021 = { package = "rustls", version = "0.21" }
+webpki_roots_025 = { package = "webpki-roots", version = "0.25" }
+
+[profile.release]
+strip = true
+
+[workspace]

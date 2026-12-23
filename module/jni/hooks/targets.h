@@ -39,7 +39,7 @@ enum class SurfaceId : uint8_t {
     UNITY_IL2CPP,       // C# pinning compiled by IL2CPP (compat, Phase 2)
     XAMARIN_MONO,       // ServerCertificateValidationCallback in Mono assemblies (compat, Phase 2)
     GO_TLS,             // Go crypto/tls statically linked into an app library (gomobile); marker only
-    RUST_TLS,           // rustls statically linked into an app library; marker only
+    RUST_TLS,           // rustls in an app library: its built-in roots, or its Java half (rustls-platform-verifier)
     AOT,                // oat eviction / stat fallback
     DEFERRED_LOAD,      // libdl.so's __loader_dlopen / __loader_android_dlopen_ext slots: re-scan after every load
     COUNT
@@ -58,11 +58,11 @@ enum class ReplacementKind : uint8_t {
     // The two Chain method ids are resolved from the DEX being patched, so this works for any library
     // that implements pinning or Certificate Transparency as an OkHttp interceptor.
     INTERCEPTOR_PROCEED,
-    // `return new <aux_type>()` or `return new <aux_type>(0)` depending on aux_ctor ("()V" or "(I)V").
-    // The type and constructor ids are resolved from the DEX being patched. Used where a verifier
-    // returns a result object whose "all good" state is a zero status (Chromium's
-    // AndroidCertVerifyResult: CertVerifyStatusAndroid.OK == 0).
-    RETURN_NEW_INSTANCE,
+    // For a verifier that answers with a result object built from a status and a message: the body
+    // becomes `return new Result(Status.<ok_status>, null)`. Result is the method's return type, Status
+    // the first parameter of its two-argument constructor `result_ctor`; every id is resolved from the
+    // DEX being patched.
+    RETURN_OK_RESULT,
     // Chromium's @CalledByNative verifier entry point (AndroidNetworkLibrary.verifyServerCertificates,
     // 3 or 5 arguments). The body becomes: addTestRootCertificate(certChain[0]) on the same class,
     // then `return <inner static verifier>(args...)`, where the inner verifier is the only other
@@ -86,9 +86,10 @@ struct JavaTarget {
     Tier min_tier;
     SurfaceId surface;
     const char* label;
-    // RETURN_NEW_INSTANCE: the class to construct and its constructor descriptor.
-    const char* aux_type = nullptr;
-    const char* aux_ctor = nullptr;
+    // RETURN_OK_RESULT: the result's constructor "(L<status>;L<message>;)V" and the name of the static
+    // field of the status class that means "trusted".
+    const char* result_ctor = nullptr;
+    const char* ok_status = nullptr;
 };
 
 // A Java method recognised by a string constant it loads instead of by its name, for libraries

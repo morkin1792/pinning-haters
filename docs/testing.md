@@ -60,6 +60,10 @@ What runs, in order:
    Libraries after `--conscrypt` must yield the certificate method's entry of `tls/conscrypt_chain.cpp`,
    and no other library may. The runner passes `tools/reference-libs/conscrypt/*.so` (gitignored): the
    arm64 library out of the `conscrypt-android` AARs 2.5.2, 2.5.3, 2.6.3 and 2.10.0.
+   In libraries after `--rust`, `tls/rust_roots.cpp` must put both of two CAs into every built-in root
+   list, the same places on a second pass, and no other library may have such a list. The runner passes
+   `tools/reference-libs/rust/*.so` (gitignored): the arm64 libraries of the `bdk-android` 3.2.1,
+   `iroh-android` 2.0.0 and `ldk-node-android` 0.7.0 AARs, and `tests/rust_roots` built for Android.
    The OpenSSL locator was run on builds of 3.0.16, 3.4.1, 3.5.10, 4.0.4 and 4.1.1 on 2026-12-22.
 6. `test_self_remap`: the test binary re-maps its own mappings with `hide/self_remap.cpp`, then
    checks that `/proc/self/maps` no longer names the file while code, `.rodata`, `.data` and `.bss`
@@ -88,6 +92,12 @@ What runs, in order:
    stand-in for the companion returns. Run by hand on 1.1.1w, 3.0.16, 3.4.1, 4.0.4 and 4.1.0. The same
    OpenSSL builds check the WebView part (`tls/webview_cert.cpp`): the real certificate comes back on the
    main thread for one the proxy's CA issued, and the parsed one in every other case.
+
+12. `tests/rust_roots/run.sh`: Rust clients that trust only the public root list compiled into their
+   library, in its three forms (`webpki-roots` 0.25 and 1, `webpki-root-certs` 1), connect to a local
+   server whose certificate comes from a test CA. Refused before `tls/rust_roots.cpp` runs and when it
+   only knows another CA, accepted once it knows the right one. Needs `cargo` (on CI's runners); skipped
+   without it. The crate versions are pinned in `Cargo.lock`.
 
 `ALL HOST TESTS PASSED` is the success line. CI runs this and the contract check in
 `.github/workflows/contract.yml` on every push.

@@ -119,7 +119,8 @@ uint8_t surface_bit(SurfaceId s) {
         // Flutter's TLS *is* a bundled BoringSSL; only Dart-side pin checks are a foreign-runtime matter.
         case SurfaceId::FLUTTER:
         case SurfaceId::STATIC_BORINGSSL:
-        case SurfaceId::STATIC_OPENSSL: return SURFACE_BUNDLED_TLS;
+        case SurfaceId::STATIC_OPENSSL:
+        case SurfaceId::RUST_TLS: return SURFACE_BUNDLED_TLS;
         case SurfaceId::UNITY_IL2CPP:
         case SurfaceId::XAMARIN_MONO: return SURFACE_FOREIGN_RUNTIME;
         default: return 0;
@@ -342,6 +343,7 @@ void report_native(const NativeTarget& t, int hooked, bool present, const char* 
 void check_markers(const got::Library* libs, size_t count, bool seen[SURFACES]) {
     for (size_t m = 0; m < kRuntimeMarkerCount; m++) {
         const RuntimeMarker& marker = kRuntimeMarkers[m];
+        if (seen[static_cast<int>(marker.surface)]) continue;  // a table row found it and says more
         for (size_t i = 0; i < count; i++) {
             const char* base = got::basename_of(libs[i].path);
             if (marker.needle) {

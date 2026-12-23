@@ -166,7 +166,7 @@ The complete schema is `examples/config.example.json`:
 | `relax_hostname_verification` | bool | `false` | Also neutralise hostname verifiers: every class in the app's code that implements `HostnameVerifier.verify(String, SSLSession)`, whatever it is called (OkHttp's, Apache's, the app's own), plus the internal forms of OkHttp and of an app-bundled Apache `AbstractVerifier`. Not `HttpsURLConnection`'s default verifier, which is bootclasspath. Hostname verification is not pinning; a proxy presenting a certificate for the right host does not need this. |
 | `surfaces.platform_tls` | bool | `true` | The conscrypt `custom_verify` wrap. |
 | `surfaces.java_dex` | bool | `true` | DEX patching at verification time. `okhttp_pinner` and `hostname_verifier` depend on it. |
-| `surfaces.bundled_tls` | bool | `true` | TLS that is not Android's `javax.net.ssl`: GOT hooks for app-shipped `libssl`/`libcrypto`, `libmbedtls` and `libwolfssl` consumers and for libcurl's pin, the Flutter `libflutter.so` pointer swap, Android's own `HttpEngine`, and BouncyCastle and Ktor (these two also need `java_dex`). |
+| `surfaces.bundled_tls` | bool | `true` | TLS that is not Android's `javax.net.ssl`: GOT hooks for app-shipped `libssl`/`libcrypto`, `libmbedtls` and `libwolfssl` consumers and for libcurl's pin, the Flutter `libflutter.so` pointer swap, Android's own `HttpEngine`, Rust's rustls, and BouncyCastle and Ktor (these two, and `rustls-platform-verifier`, also need `java_dex`). |
 | `surfaces.foreign_runtime` | bool | `true` | Runtimes that are not Java: Unity (`unity_il2cpp`: `UnityWebRequest`'s trust check, every `CertificateHandler`, .NET TLS connection and BouncyCastle TLS client accepts). Mono has no backend yet. Flutter pin plugins are Java and live under `java_dex`. |
 | `aot.evict_oat` | bool | `true` | The companion deletes the package's oat artifacts before replying. Required for the DEX path to work across `bg-dexopt`; see [known-limitations.md](known-limitations.md) for the startup cost. |
 | `aot.stat_hook_fallback` | bool | `true` | In-process GOT hooks on the `stat`/`open`/`access` imports of ART's libraries return `ENOENT` for oat artifacts under `/data`. Covers read-only paths, unusual layouts and DEX opened mid-run. |
@@ -386,8 +386,9 @@ existing overrides still apply. The server sees one extra handshake from the dev
 
 Turning off pinning makes an app accept any certificate wherever the module reaches the check. Some
 stacks never ask Android: Unity's `UnityWebRequest` (UnityTLS, mbedTLS inside `libunity.so`) builds
-its list of trusted roots from the system CA folder and verifies in its own code; Go reads the folder
-directly. On a phone where the proxy CA is only a user CA, they reject the proxy with pinning off.
+its list of trusted roots from the system CA folder and verifies in its own code; Go, and Rust with
+`rustls-native-certs`, read the folder directly. On a phone where the proxy CA is only a user CA, they
+reject the proxy with pinning off.
 
 The companion fixes what they read, for that app only. Right after specialization the app asks
 for it and waits; the companion stages a copy of each system CA folder plus the proxy's CA, mounts a
@@ -402,6 +403,9 @@ should no longer need the mount. It stays automatic for Unity until a phone has 
 
 Measured on the K20 with the proxy CA removed from the system folder: a Unity game's requests fail
 with `Curl error 60: Cert verify failed` with the module but without this, and go through with it.
+
+It turns itself on for Unity and for gomobile's `libgojni.so`. A Rust library has the app's own name, so
+for one that reads the folder set the key by hand; the log's `rust_tls` line says when that may help.
 
 What it does not do: pinning that a Unity game writes in C# compares the certificate
 itself; `surfaces.foreign_runtime` turns that off. What it costs: one `tmpfs` line in that app's `/proc/self/mountinfo`.

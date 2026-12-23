@@ -22,7 +22,7 @@ enum class PatchResult : uint8_t {
     NO_CODE,        // abstract or native
     TOO_SMALL,      // insns_size < units needed (never for real methods; guarded anyway)
     NO_REGISTERS,   // registers/ins/outs too small for the template
-    NO_CALLEE,      // INTERCEPTOR_PROCEED / RETURN_NEW_INSTANCE: the DEX lacks the method or type the template needs
+    NO_CALLEE,      // INTERCEPTOR_PROCEED / RETURN_OK_RESULT / CHROMIUM_TRUST_LEAF: the DEX lacks a method, field or type the template needs
     MALFORMED,      // DEX structure out of bounds; ART's verifier will reject it too
 };
 const char* patch_result_name(PatchResult r);
@@ -46,10 +46,10 @@ PatchResult relocate_tries(CodeItem* code, size_t bytes_available, size_t progra
 // tries and handlers are untouched, so the code item stays structurally identical.
 PatchResult patch_code_item(CodeItem* code, size_t bytes_available, ReplacementKind kind);
 
-// `return new T()` (int_arg = false) or `return new T(0)` (int_arg = true); type_idx and ctor_method
-// index the DEX being patched.
-PatchResult patch_code_item_new_instance(CodeItem* code, size_t bytes_available, uint32_t type_idx,
-                                         uint32_t ctor_method, bool int_arg);
+// `return new Result(Status.OK, null)`; the type, the static field and the constructor index the DEX
+// being patched.
+PatchResult patch_code_item_ok_result(CodeItem* code, size_t bytes_available, uint32_t result_type,
+                                      uint32_t ok_field, uint32_t ctor_method);
 
 // Chromium: `addTestRoot(args[0][0]); return inner(args...)`. add_root_method takes ([B)V; inner_method
 // has the patched method's own signature; both are static and index this DEX. Scratch is v0 when

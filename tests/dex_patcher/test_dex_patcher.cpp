@@ -120,6 +120,8 @@ int main(int argc, char** argv) {
         } else if (t.surface == SurfaceId::DART_PINNING) {
             CHECK(present);
             CHECK(r == PatchResult::OK);
+        } else if (t.surface == SurfaceId::RUST_TLS) {
+            CHECK(m.patched == 1);
         } else if (t.surface == SurfaceId::CHROMIUM) {
             CHECK(m.classes == 2);  // both rows name AndroidNetworkLibrary; it is there under two packages
             chromium_ok += m.patched;
@@ -268,30 +270,35 @@ int main(int argc, char** argv) {
         CHECK(match_target(v, other_list, false).result == PatchResult::METHOD_ABSENT);
     }
 
-    // 1e. RETURN_NEW_INSTANCE on a test-only target: `return new AndroidCertVerifyResult(0)`.
+    // 1e. RETURN_OK_RESULT: `return new VerificationResult(StatusCode.Ok, null)`, with this DEX's own ids.
     {
-        const JavaTarget t{"Lorg/chromium/net/X509Util;", "verifyServerCertificates",
-                           "([[BLjava/lang/String;Ljava/lang/String;[B[B)Lorg/chromium/net/AndroidCertVerifyResult;",
-                           ReplacementKind::RETURN_NEW_INSTANCE, Tier::MAX, SurfaceId::CHROMIUM, "test",
-                           "Lorg/chromium/net/AndroidCertVerifyResult;", "(I)V"};
-        View vo0;
-        CHECK(open(original.data(), original.size(), &vo0));
-        const CodeItem* before = find_code(vo0, t);
-        CHECK(before && before->outs_size >= 2 && before->registers_size >= 2);
-        CHECK(patch_target(v, t) == PatchResult::OK);
-        const int32_t ts = v.find_string("Lorg/chromium/net/AndroidCertVerifyResult;");
-        const int32_t ti = v.find_type(static_cast<uint32_t>(ts));
-        const int32_t ctor = v.find_method("Lorg/chromium/net/AndroidCertVerifyResult;", "<init>", "(I)V");
-        CHECK(ti >= 0 && ctor >= 0);
-        const CodeItem* after = find_code(v, t);
-        const uint16_t* insns = insns_of(after);
-        const uint16_t expect[NEW_INSTANCE_MAX_UNITS] = {0x0022, static_cast<uint16_t>(ti), 0x0112, 0x0276,
-                                                         static_cast<uint16_t>(ctor), 0, 0x0011};
-        for (size_t u = 0; u < NEW_INSTANCE_MAX_UNITS; u++) CHECK(insns[u] == expect[u]);
-        for (size_t u = NEW_INSTANCE_MAX_UNITS; u < after->insns_size; u++) CHECK(insns[u] == OP_NOP);
-        JavaTarget bad = t;
-        bad.aux_ctor = "(Z)V";
-        CHECK(patch_target(v, bad) == PatchResult::NO_CALLEE);
+        const JavaTarget* t = nullptr;
+        for (size_t i = 0; i < kJavaTargetCount; i++)
+            if (kJavaTargets[i].replacement == ReplacementKind::RETURN_OK_RESULT) t = &kJavaTargets[i];
+        CHECK(t != nullptr);
+        const char* result = "Lorg/rustls/platformverifier/VerificationResult;";
+        const char* status = "Lorg/rustls/platformverifier/StatusCode;";
+        const int32_t type = v.find_type(static_cast<uint32_t>(v.find_string(result)));
+        const int32_t field = v.find_field(status, "Ok", status);
+        const int32_t ctor = v.find_method(result, "<init>", t->result_ctor);
+        CHECK(type >= 0 && field >= 0 && ctor >= 0);
+        CHECK(field != v.find_field(status, "Revoked", status));
+        CHECK(v.find_field(status, "Ok", result) < 0 && v.find_field(status, "Nope", status) < 0);
+        const CodeItem* after = find_code(v, *t);
+        const uint16_t expect[RETURN_OK_RESULT_UNITS] = {
+            0x0022, static_cast<uint16_t>(type), 0x0162, static_cast<uint16_t>(field), 0x0212, 0x0376, static_cast<uint16_t>(ctor), 0, 0x0011};
+        for (size_t u = 0; u < after->insns_size; u++)
+            CHECK(insns_of(after)[u] == (u < RETURN_OK_RESULT_UNITS ? expect[u] : OP_NOP));
+        // A constructor or a status this DEX does not have leaves the method as it is.
+        for (int which = 0; which < 2; which++) {
+            JavaTarget bad = *t;
+            if (which) bad.ok_status = "Fine";
+            else bad.result_ctor = "(Lorg/rustls/platformverifier/StatusCode;I)V";
+            std::vector<uint8_t> copy = original;
+            View vc;
+            CHECK(open(copy.data(), copy.size(), &vc));
+            CHECK(patch_target(vc, bad) == PatchResult::NO_CALLEE && copy == original);
+        }
     }
 
     // 1f. String anchors. The named rows above already patched every okhttp pinner in the fixture,
@@ -376,7 +383,7 @@ int main(int argc, char** argv) {
     for (size_t i = 0; i < kJavaTargetCount; i++) {
         const JavaTarget& t = kJavaTargets[i];
         if (!t.class_descriptor || match_target(v, t, false).methods == 0 || t.replacement == ReplacementKind::INTERCEPTOR_PROCEED ||
-            t.replacement == ReplacementKind::RETURN_NEW_INSTANCE || t.replacement == ReplacementKind::CHROMIUM_TRUST_LEAF)
+            t.replacement == ReplacementKind::RETURN_OK_RESULT || t.replacement == ReplacementKind::CHROMIUM_TRUST_LEAF)
             continue;
         const CodeItem* before = find_code(vo, t);
         const CodeItem* after = find_code(v, t);
@@ -479,12 +486,13 @@ int main(int argc, char** argv) {
     //    unit of the nop tail (ascending) and no handler address points inside the template.
     {
         struct Case { const JavaTarget* t; size_t program; };
-        const JavaTarget* ct = nullptr; const JavaTarget* cr = nullptr;
+        const JavaTarget* ct = nullptr; const JavaTarget* cr = nullptr; const JavaTarget* ok = nullptr;
         for (size_t i = 0; i < kJavaTargetCount; i++) {
             if (kJavaTargets[i].replacement == ReplacementKind::INTERCEPTOR_PROCEED && strstr(kJavaTargets[i].class_descriptor, "appmattus")) ct = &kJavaTargets[i];
             if (kJavaTargets[i].replacement == ReplacementKind::CHROMIUM_TRUST_LEAF && strstr(kJavaTargets[i].method_signature, "[B[B)")) cr = &kJavaTargets[i];
+            if (kJavaTargets[i].replacement == ReplacementKind::RETURN_OK_RESULT) ok = &kJavaTargets[i];
         }
-        const Case cases[] = {{&kJavaTargets[0], 1}, {ct, INTERCEPTOR_PROCEED_UNITS}, {cr, 11}};
+        const Case cases[] = {{&kJavaTargets[0], 1}, {ct, INTERCEPTOR_PROCEED_UNITS}, {cr, 11}, {ok, RETURN_OK_RESULT_UNITS}};
         int with_tries = 0;
         for (const Case& c : cases) {
             const CodeItem* ci = find_code(v, *c.t);
@@ -526,7 +534,7 @@ int main(int argc, char** argv) {
                 }
             }
         }
-        CHECK(with_tries == 3);  // every fixture method in this list carries a try block
+        CHECK(with_tries == 4);  // every fixture method in this list carries a try block
     }
 
     FILE* out = fopen(argv[2], "wb");

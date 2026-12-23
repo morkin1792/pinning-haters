@@ -21,6 +21,18 @@
 // tls/static_chain.cpp does the swap. Kept free of Android APIs so the host tests can run it.
 namespace ph::chain_swap {
 
+struct Bytes {
+    const uint8_t* data;
+    size_t len;
+};
+
+// DER checks, all of them for input that fills its length exactly. A name and a public key are the
+// contents of the certificate's `subject` and `subjectPublicKeyInfo`, without the outer header.
+bool is_name(const Bytes& der);
+bool is_public_key(const Bytes& der);
+// The two parts of a certificate; either output may be null. false: not one well-formed certificate.
+bool subject_and_key(const Bytes& certificate, Bytes* subject, Bytes* key);
+
 // Copies `len` bytes at `addr`, or returns false if any of them is unmapped.
 bool safe_read(const void* addr, void* out, size_t len);
 

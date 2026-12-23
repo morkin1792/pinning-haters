@@ -48,7 +48,7 @@ struct JavaTarget {
   const char* class_descriptor;  // "Lokhttp3/CertificatePinner;"  (DEX descriptor, L...; form), or nullptr
   const char* method_name;       // "check"  (exact, including Kotlin suffixes like "check$okhttp")
   const char* method_signature;  // "(Ljava/lang/String;Ljava/util/List;)V"  (DEX method descriptor)
-  ReplacementKind replacement;   // RETURN_VOID | RETURN_TRUE | RETURN_FALSE | RETURN_THIS | INTERCEPTOR_PROCEED | RETURN_NEW_INSTANCE | CHROMIUM_TRUST_LEAF
+  ReplacementKind replacement;   // RETURN_VOID | RETURN_TRUE | RETURN_FALSE | RETURN_THIS | INTERCEPTOR_PROCEED | RETURN_OK_RESULT | CHROMIUM_TRUST_LEAF
   Tier min_tier;                 // Tier::MAX for DEX patches
   SurfaceId surface;             // coverage ladder
   const char* label;             // "okhttp3.CertificatePinner.check(String, List) 3.x-5.x"
@@ -78,10 +78,11 @@ struct JavaTarget {
   5-argument form the last parameter (`sctList`, nullable) doubles as scratch when R8 left no locals,
   which is what the real WebView build looks like. Needs `outs_size >= ins_size`. `no_callee` means
   either method is missing, `no_registers` that neither scratch option applies.
-- `RETURN_NEW_INSTANCE` returns a freshly constructed object: set `aux_type` to the class descriptor
-  and `aux_ctor` to `"()V"` or `"(I)V"` (the int is always 0). The type and `<init>` ids are resolved
-  from the DEX being patched; `no_callee` means it does not reference them. 6 or 7 code units,
-  needs `outs_size >= 2` for the int form. Chromium's `AndroidCertVerifyResult(0)` is the first user.
+- `RETURN_OK_RESULT` is for a method that reports its verdict as an object: `return new
+  Result(Status.OK, null)`. Set `result_ctor` to the constructor's signature, `(Status, String)V`, and
+  `ok_status` to the name of the status that means success. The result type is the method's own return
+  type; the constructor and the field are looked up in the DEX being patched, and `no_callee` means it
+  does not reference them. 9 code units. `rustls-platform-verifier` is the user.
 - `INTERCEPTOR_PROCEED` is for `okhttp3.Interceptor.intercept(Chain)` bodies only. It rewrites the
   method to `return chain.proceed(chain.request())`: 11 code units using `/range` invokes so any
   register number works, with the two `Interceptor$Chain` method ids resolved from the DEX being
@@ -225,11 +226,11 @@ runtime exists that the tables cannot reach at some tier, so the user sees `requ
 of silence.
 
 A marker can also be a **string** instead of a library name (`needle` field): Go's `crypto/tls`
-and rustls live in libraries named after the app, so `kRuntimeMarkers` carries the string each
+and Rust's rustls live in libraries named after the app, so `kRuntimeMarkers` carries the string each
 stack always embeds (`"crypto/tls: "`, `"/rustls-"`) and the manager reports every app-private
 library whose readable segments contain it (`got::segments_contain`, memmem, milliseconds for a
 40 MB library). Pick a needle the stack cannot ship without; a crate path or an error prefix is
-better than a word.
+better than a word. A marker is skipped when a table row of the same surface already found something.
 
 ## Adding a `SurfaceId`
 

@@ -47,6 +47,8 @@ struct View {
     // Index into method_ids of class->name(signature), or -1. The class only has to be *referenced*
     // by this DEX (an interface the patched method calls), not defined in it.
     int32_t find_method(const char* class_descriptor, const char* name, const char* signature) const;
+    // Index into field_ids of class.name with that type, or -1. Referenced is enough, as above.
+    int32_t find_field(const char* class_descriptor, const char* name, const char* type_descriptor) const;
     // First method_ids index whose proto matches `signature`, whose class is defined in this DEX and is
     // not `exclude_class`, and which that class lists as a static direct method. For R8-renamed
     // helpers that are only recognisable by shape.

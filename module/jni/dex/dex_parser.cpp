@@ -147,6 +147,21 @@ int32_t View::find_method(const char* class_descriptor, const char* name, const 
     return -1;
 }
 
+int32_t View::find_field(const char* class_descriptor, const char* name, const char* type_descriptor) const {
+    const int32_t class_string = find_string(class_descriptor);
+    const int32_t name_string = find_string(name);
+    const int32_t type_string = find_string(type_descriptor);
+    if (class_string < 0 || name_string < 0 || type_string < 0) return -1;
+    const int32_t class_idx = find_type(static_cast<uint32_t>(class_string));
+    const int32_t type_idx = find_type(static_cast<uint32_t>(type_string));
+    const auto* ids = at<FieldId>(hdr->field_ids_off, hdr->field_ids_size);
+    if (class_idx < 0 || type_idx < 0 || !ids) return -1;
+    for (uint32_t i = 0; i < hdr->field_ids_size; i++)
+        if (ids[i].class_idx == class_idx && ids[i].type_idx == type_idx && ids[i].name_idx == static_cast<uint32_t>(name_string))
+            return static_cast<int32_t>(i);
+    return -1;
+}
+
 bool View::method_is_static(uint32_t method_idx) const {
     const MethodId* id = method_id(method_idx);
     if (!id) return false;

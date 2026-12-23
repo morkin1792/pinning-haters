@@ -919,7 +919,7 @@ leaf that is itself a trust anchor validates as a one-certificate chain. Native 
 non-empty chain, `is_issued_by_known_root=false`, no pins. Costs: one test-store entry plus one
 trust-manager rebuild per TLS handshake in that process, and an unguarded Java exception from
 `addTestRootCertificate` would reach jni_zero's CHECK (the inputs are certificates native has just
-parsed, so this is theoretical). `RETURN_NEW_INSTANCE` stays in the tree as a generic kind.
+parsed, so this is theoretical). `RETURN_NEW_INSTANCE` had no user left; `RETURN_OK_RESULT` replaced it on 2026-12-23.
 
 ### Templates relocate the method's try ranges and repoint in-template handler addresses (2026-10-25)
 
@@ -1457,6 +1457,29 @@ Chromium hands the certificate to the app as bytes, and both ways an app can rea
 - **No prefetch.** Fetching while Chromium verifies would hide the wait on the main thread, but a page has
   many hosts and the fetches are serialized, so every page would load slower for a rarely read value.
 - Cronet and HttpEngine need nothing: no API of theirs returns the server's certificate.
+
+### Rust: change what rustls trusts, not how it checks (2026-12-23)
+
+rustls verifies in Rust code with no name and no table, so its verdict is out of reach at `max`. What it
+trusts comes from one of three places, and each is data or Java:
+
+- **A public root list compiled in** (`webpki-roots`, `webpki-root-certs`): an array of pointers and lengths
+  in RELRO that the app copies when it sets up TLS. `tls/rust_roots.cpp` points one entry per proxy CA at that
+  CA right after the library loads. The check itself stays genuine: host names, dates, signatures.
+  - **Found by shape alone**, not by the `/rustls-` string: 16 or more entries in a row whose pointers lead to
+    DER of exactly the stated length. Three layouts. The other words of an entry are compiler-made tags that
+    differ between builds, so they are never read or written.
+  - **The entries given up are the last ones.** The list is sorted by fingerprint, so these are stable, and in
+    the libraries measured they are little-used CAs. An entry limited to certain names is skipped, because
+    the limit would stay with the slot.
+  - The CA is asked for only when a list was found; the answer is cached by the companion's client.
+- **Android, through `rustls-platform-verifier`**: a Java class the crate ships. The platform wrap is not
+  enough: after the chain the class makes a revocation check of its own, which a proxy's certificate
+  without revocation addresses is expected to fail (read in its source). Hence a DEX row, `RETURN_OK_RESULT`.
+- **The system CA folder** (`rustls-native-certs`): `trust_proxy_ca` answers it. Not automatic, because the
+  mount is decided at start-up by library name and a Rust library is named after its app.
+
+Not reached: a `ServerCertVerifier` the app wrote, and a root it embeds itself. Device check pending.
 
 ### mbedTLS and wolfSSL: hook the call that starts a connection (2026-12-22)
 

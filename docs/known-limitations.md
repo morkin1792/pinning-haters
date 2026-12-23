@@ -78,10 +78,12 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   required 64-bit since 2019, so a Unity game on Play is IL2CPP.
 - **Xamarin / .NET MAUI `ServerCertificateValidationCallback`** lives in Mono assemblies, not in DEX.
   `compat`, Phase 2. Reported as `xamarin_mono`.
-- **Go and Rust TLS stacks** (`crypto/tls` in a gomobile library, rustls in a Rust library) verify
-  chains inside their own code with no symbol and no table to reach; a pin there is a
-  `VerifyPeerCertificate` or `ServerCertVerifier` closure. `compat`, Phase 2. Reported as `go_tls`
-  and `rust_tls`, found by the strings those stacks always carry, with the library named.
+- **Pins written in Go or Rust.** `crypto/tls` in a gomobile library and rustls in a Rust library verify
+  inside their own code, with no symbol and no table to reach. What they *trust* can be changed: the
+  system CA folder (`trust_proxy_ca`, automatic for gomobile), a public root list compiled into a Rust
+  library, and `rustls-platform-verifier`, whose check is Java. A pin in a `VerifyPeerCertificate` or
+  `ServerCertVerifier` of the app's own stays, and so does a private root the app embeds or reads from its
+  files. `compat`, Phase 2. Reported as `go_tls` and `rust_tls`, with the library named.
 - **Flutter's own TLS** (`dart:io` over the BoringSSL built into `libflutter.so`, hidden visibility,
   no exported `SSL_*`) is reached at `max` through a pointer swap in BoringSSL's
   `ssl_crypto_x509_method` table, located by heuristic. Reported as `flutter`. Two things the module

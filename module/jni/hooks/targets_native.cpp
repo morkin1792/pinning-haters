@@ -12,6 +12,7 @@
 #include "../tls/conscrypt_chain.h"
 #include "../tls/http_engine.h"
 #include "../tls/openssl_table.h"
+#include "../tls/rust_roots.h"
 #include "../tls/tls_hooks.h"
 #include "../tls/unity_il2cpp.h"
 #include "hook_manager.h"
@@ -161,6 +162,11 @@ const NativeTarget kNativeTargets[] = {
     {"<app-private library>", "ssl_connect", nullptr, nullptr, nullptr, PATTERN, Tier::MAX, SurfaceId::STATIC_OPENSSL,
      "statically linked OpenSSL in an app-private library (SSL_METHOD table)", &openssl_table::install,
      PH_CHROMIUM_LIBS "|libflutter.so"},
+    // Rust: the public root list compiled into the library. One entry per proxy CA is pointed at that CA,
+    // RELRO data again, and the library's verifier runs unchanged. tls/rust_roots.h.
+    {"<app-private library>", "webpki roots", nullptr, nullptr, nullptr, PATTERN, Tier::MAX, SurfaceId::RUST_TLS,
+     "rustls with a built-in public root list (the proxy's CA takes the place of one entry)", &rust_roots::install,
+     PH_CHROMIUM_LIBS "|libflutter.so"},
     // Unity IL2CPP: every CertificateHandler's verdict goes through one MethodInfo of the base class;
     // its code pointer (heap data) is swapped once the runtime is up. tls/unity_il2cpp.h.
     {"libil2cpp.so", "CertificateHandler.ValidateCertificateNative", "libil2cpp.so", nullptr, nullptr, PATTERN, Tier::MAX,
@@ -192,7 +198,7 @@ const RuntimeMarker kRuntimeMarkers[] = {
      "Go crypto/tls statically linked (gomobile); verification and any VerifyPeerCertificate pin run inside Go code, no hook reaches them",
      "crypto/tls: "},
     {"<app-private library>", SurfaceId::RUST_TLS, Tier::COMPAT,
-     "rustls statically linked; its verifier and any custom ServerCertVerifier run inside Rust code, no hook reaches them",
+     "rustls without a built-in root list: it asks Android through rustls-platform-verifier (patched in the DEX), reads the system CA folder (set trust_proxy_ca), or has a verifier of its own, which no hook reaches",
      "/rustls-"},
 };
 const size_t kRuntimeMarkerCount = sizeof(kRuntimeMarkers) / sizeof(kRuntimeMarkers[0]);

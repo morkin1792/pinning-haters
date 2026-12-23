@@ -61,6 +61,7 @@ static_assert(sizeof(HeaderV41) == HEADER_SIZE_V41);
 struct StringId { uint32_t string_data_off; };
 struct TypeId { uint32_t descriptor_idx; };
 struct ProtoId { uint32_t shorty_idx; uint32_t return_type_idx; uint32_t parameters_off; };
+struct FieldId { uint16_t class_idx; uint16_t type_idx; uint32_t name_idx; };
 struct MethodId { uint16_t class_idx; uint16_t proto_idx; uint32_t name_idx; };
 struct ClassDef {
     uint32_t class_idx;
@@ -112,6 +113,7 @@ constexpr uint8_t OPCODE_CONST_STRING_JUMBO = 0x1b;    // 31c  AA|op BBBBlo BBBB
 constexpr uint8_t OPCODE_CONST_4 = 0x12;                // 11n  B|A|op  (A = register, B = signed nibble)
 constexpr uint8_t OPCODE_NEW_INSTANCE = 0x22;           // 21c  AA|op BBBB  (type@BBBB)
 constexpr uint8_t OPCODE_AGET_OBJECT = 0x46;            // 23x  AA|op CC|BB  (vAA = vBB[vCC])
+constexpr uint8_t OPCODE_SGET_OBJECT = 0x62;            // 21c  AA|op BBBB  (field@BBBB)
 constexpr uint8_t OPCODE_INVOKE_VIRTUAL = 0x6e;         // 35c  first of the invoke-kind block 0x6e..0x72
 constexpr uint8_t OPCODE_INVOKE_INTERFACE = 0x72;       // 35c  last of it
 constexpr uint8_t OPCODE_INVOKE_VIRTUAL_RANGE = 0x74;   // 3rc  first of the invoke-kind/range block 0x74..0x78
@@ -134,8 +136,8 @@ constexpr uint16_t RETURN_OBJECT_V0_UNIT = unit_11x(OPCODE_RETURN_OBJECT, 0);  /
 // OkHttp interceptor pass-through, `return chain.proceed(chain.request())`, 11 code units. The two
 // method indices and the register holding `chain` (p1) are filled in at patch time.
 constexpr size_t INTERCEPTOR_PROCEED_UNITS = 11;
-// `return new T()` / `return new T(0)`: 6 or 7 code units; type and constructor ids filled in at patch time.
-constexpr size_t NEW_INSTANCE_MAX_UNITS = 7;
+// `return new Result(Status.OK, null)`: 9 code units; type, field and constructor ids filled in at patch time.
+constexpr size_t RETURN_OK_RESULT_UNITS = 9;
 // Chromium verifier: add chain[0] as a test root, then call the inner static verifier. 11 code units
 // with a free local, 12 when the last parameter register doubles as scratch.
 constexpr size_t CHROMIUM_TRUST_LEAF_MAX_UNITS = 12;

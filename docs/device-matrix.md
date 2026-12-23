@@ -109,6 +109,7 @@ named app) settles.
 | Encrypted client hello (Android 17) | The import exists on the Android 17 image and not on 16 and earlier. Never run on a phone. |
 | `real_chain` for OpenSSL linked into the app's library | Passes on the host with OpenSSL 1.1.1 to 4.1. Never run on a phone. Check: `static_openssl_pins`. |
 | `real_chain` for WebView | The import exists on the API 30 to 36 images, and the replacement passes on the host. That Chromium's own check never runs on the main thread was read in its source. Never run on a phone. Check: `webview_certificate`, with `webview` still passing. |
+| Rust (rustls) | With its compiled-in root list, three generations of clients accept the test proxy on the host, and the lists are found in three published arm64 SDKs. `rustls-platform-verifier` patches correctly in its three published versions. No app using either was run on a phone. |
 | TLS written in Java or Kotlin, libcurl's pin | BouncyCastle and Ktor patch correctly in the fixture and in the published libraries, minified Ktor included. No app or test app using them was run on a phone. |
 
 ## Results
