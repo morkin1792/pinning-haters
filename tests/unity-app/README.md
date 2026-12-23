@@ -7,7 +7,7 @@ server renews its certificate.
 
 | check | stack | passes with the module because of |
 |---|---|---|
-| `unity_system_trust` | `UnityWebRequest`, no handler (libunity's curl over UnityTLS, roots from the system CA folder) | `trust_proxy_ca` (or the CA already in the system store) |
+| `unity_system_trust` | `UnityWebRequest`, no handler (libunity's curl over UnityTLS, roots from the system CA folder) | `unity_il2cpp` (UnityTls table), or `trust_proxy_ca`, or the CA already in the system store |
 | `unity_cert_handler` | `UnityWebRequest` with a `CertificateHandler` pinning a key, as Unity's documentation shows | `unity_il2cpp` |
 | `dotnet_system_trust` | .NET `HttpClient`, no callback (Mono's class library over UnityTLS) | `unity_il2cpp` (.NET part) |
 | `dotnet_callback` | `HttpClient` with `ServerCertificateCustomValidationCallback` | `unity_il2cpp` (.NET part) |

@@ -102,6 +102,7 @@ named app) settles.
 | Android 16 and 17 certificate transparency | The wrap overrides the rejection and the real chain carries real embedded SCTs; not seen on 16/17. |
 | `unity_il2cpp`, C# TLS in a real game | Verified with the fixture. One game with such a library is patched and keeps running, but its own C# TLS client was not seen connecting. |
 | `unity_il2cpp` on other Unity versions | Verified with Unity 6000.7 (fixture) and 2021.3 (a game). The patch relies on `MethodInfo.methodPointer` being the first field and on libunity invoking `ValidateCertificateNative` through it. The 2021.3 game was patched and kept running; whether it pins through a handler is unknown. |
+| `UnityWebRequest` without `trust_proxy_ca` | The table it verifies through is found by its shape. Its layout was read in the libraries of Unity 2021.3, 6000.0, 6000.3 and 6000.7, and the search passes on the host against made-up memory. Never run on a phone. Check: `unity_system_trust` with the proxy CA out of the system store and `"trust_proxy_ca": false`. If it passes, `libunity.so` leaves the automatic list of `trust_proxy_ca`. |
 | `trust_proxy_ca` on Android 14+ (CA folder inside the Conscrypt APEX) and on KernelSU/Magisk | Verified on Android 11, APatch: the APEX folder does not exist there, and the mount and relabel ran in APatch's root domain. |
 | `http_engine` (Android 14+) | The pin entry is found in the libraries of the Android 14, 15, 16 and 17 images, and the JNI part passes on a desktop Java VM against stand-ins for both class layouts. Never run on a phone. Check: `http_engine_pins`, on 17 above all, where the system loads the library before the module runs. |
 | Encrypted client hello (Android 17) | The import exists on the Android 17 image and not on 16 and earlier. Never run on a phone. |
@@ -145,7 +146,7 @@ PASS are hand-written pin checks seeing the proxy's certificates.
 Seen separately on this phone: untargeted through the proxy, `cronet_pins` FAILs with
 `ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN` and the trust checks FAIL; with DEX patching off,
 `okhttp_real_pins` passes on the real chain alone. With the proxy's CA hidden from the system store,
-the Unity and .NET checks still pass; without the mount as well, only `unity_system_trust` fails, so Unity's own `UnityWebRequest` does need `trust_proxy_ca`.
+the Unity and .NET checks still pass; without the mount as well, only `unity_system_trust` fails, so with this build Unity's own `UnityWebRequest` needed `trust_proxy_ca`.
 
 Also verified here by hand: the minified build of the test app (`MINIFY=1`) passes `okhttp_pinner`
 through the string anchor; a request to a `redirect_ports` port reaches the proxy; the exported

@@ -10,11 +10,13 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/socket.h>
 
 #include "../got/got_hook.h"
 #include "../hooks/targets.h"
 
-// Unity games built with IL2CPP: C# pinning written as a CertificateHandler subclass.
+// Unity games: C# pinning written as a CertificateHandler subclass (IL2CPP builds), and the trust
+// checks of the TLS inside libunity.
 //
 // UnityWebRequest asks one method about every server certificate:
 // UnityEngine.Networking.CertificateHandler.ValidateCertificateNative(byte[]), a non-virtual method
@@ -27,6 +29,15 @@
 namespace ph::unity_il2cpp {
 
 PatternResult install(const got::Library& lib);
+
+// UnityWebRequest's own trust check, in every kind of Unity build (Mono too): the import slot of
+// `connect` in libunity.so, whose wrapper looks for curl's UnityTls table before the first handshake.
+extern void* orig_connect;
+int connect_hook(int fd, const sockaddr* address, socklen_t length);
+
+// Swaps the verify entry of every UnityTls table in libunity's zero-initialized data and returns how
+// many are swapped now. Exposed for the host test.
+int patch_unity_tables(const got::Library& unity);
 
 // Exposed for the host test: the address of the static that il2cpp_unity_install_unitytls_interface
 // (at `install`, possibly a `b` thunk) stores its argument in, or nullptr for any other code shape.

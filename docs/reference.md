@@ -167,7 +167,7 @@ The complete schema is `examples/config.example.json`:
 | `surfaces.platform_tls` | bool | `true` | The conscrypt `custom_verify` wrap. |
 | `surfaces.java_dex` | bool | `true` | DEX patching at verification time. `okhttp_pinner` and `hostname_verifier` depend on it. |
 | `surfaces.bundled_tls` | bool | `true` | TLS that is not Android's `javax.net.ssl`: GOT hooks for app-shipped `libssl`/`libcrypto` consumers and for libcurl's pin, the Flutter `libflutter.so` pointer swap, Android's own `HttpEngine`, and BouncyCastle and Ktor (these two also need `java_dex`). |
-| `surfaces.foreign_runtime` | bool | `true` | Runtimes that are not Java: Unity IL2CPP (`unity_il2cpp`: every `CertificateHandler`, .NET TLS connection and BouncyCastle TLS client accepts). Mono has no backend yet. Flutter pin plugins are Java and live under `java_dex`. |
+| `surfaces.foreign_runtime` | bool | `true` | Runtimes that are not Java: Unity (`unity_il2cpp`: `UnityWebRequest`'s trust check, every `CertificateHandler`, .NET TLS connection and BouncyCastle TLS client accepts). Mono has no backend yet. Flutter pin plugins are Java and live under `java_dex`. |
 | `aot.evict_oat` | bool | `true` | The companion deletes the package's oat artifacts before replying. Required for the DEX path to work across `bg-dexopt`; see [known-limitations.md](known-limitations.md) for the startup cost. |
 | `aot.stat_hook_fallback` | bool | `true` | In-process GOT hooks on the `stat`/`open`/`access` imports of ART's libraries return `ENOENT` for oat artifacts under `/data`. Covers read-only paths, unusual layouts and DEX opened mid-run. |
 | `hide.self_remap` | bool | `true` | After hooking, re-map this module's own pages into anonymous memory so `/proc/self/maps` no longer shows its path. Same addresses. Then the same for the Zygisk host's own library (Zygisk Next's `libzygisk.so`, which stays mapped by path in a process where a module stays loaded), found by where the host called into the module from. See [threat-model.md](threat-model.md). |
@@ -377,6 +377,10 @@ for it and waits; the companion stages a copy of each system CA folder plus the 
 SELinux label onto them, and remounts it read-only. The CA is read from the proxy itself, a TLS
 handshake with the redirect address ending in the proxy's self-signed root; without a redirect, the
 user CA store is used. Nothing changes on disk or for any other app.
+
+Since then the module also turns off `UnityWebRequest`'s own trust check (`unity_il2cpp`), so Unity
+should no longer need the mount. It stays automatic for Unity until a phone has confirmed that; try
+`"trust_proxy_ca": false` if an app looks at its mounts.
 
 Measured on the K20 with the proxy CA removed from the system folder: a Unity game's requests fail
 with `Curl error 60: Cert verify failed` with the module but without this, and go through with it.

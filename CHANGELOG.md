@@ -7,6 +7,9 @@ All notable changes to pinning-haters are recorded here. The format follows
 
 ### Added
 
+- Unity's `UnityWebRequest` accepts the proxy without the CA mount: its trust check goes through a
+  function table inside `libunity.so`, which is found by its shape at the first connection. The layout
+  was read in Unity 2021.3 to 6000.7; not yet seen on a device.
 - `http_engine` surface: apps that use Android's own Cronet (`android.net.http.HttpEngine`, Android 14
   and later) accept the proxy, with their public-key pins ignored. The proxy's CA is taken from the
   proxy or from the user certificates and added to the trust store Cronet keeps for tests. Tested on

@@ -24,16 +24,6 @@ Options, none taken yet:
   still needs its own text after specialization decides whether it can go.
 - **No resident code.** Every hook points into our code, so this means no hooks; not an option.
 
-## 0b. Unity without the mount
-
-`trust_proxy_ca` (built) answers Unity's trust with a mount. UnityTLS is called through a table of
-function pointers that `libunity.so` hands to IL2CPP (`il2cpp_unity_install_unitytls_interface`)
-and to its internal curl (`Curl_unitytls_set_interface`). Swapping its certificate-verification
-entries is the Flutter technique again: no CA, no mount. The table has no symbol and its layout
-follows Mono's `UnityTls.cs` per Unity version; locating it is the work. The same chokepoint idea
-that `unity_il2cpp` uses (one base-class method) reaches Mono's own `ChainValidationHelper` for
-`HttpClient` and `ServicePointManager` callbacks.
-
 ## 1. Plaintext tap: read and replace the data before it is encrypted
 
 **The idea.** Today the module makes the app accept a proxy in the middle of its TLS connection.

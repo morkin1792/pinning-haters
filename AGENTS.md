@@ -1585,6 +1585,23 @@ library). Before the swap, every entry up to ours must point into libunity's cod
 layout is unknown and nothing is written. Layout source: Mono's `unitytls_interface_struct` and the
 generated marshaling struct of a 6000.7 build (header 16 bytes, entry 21).
 
+### UnityWebRequest's trust check: the second UnityTls table (2026-12-22)
+
+`UnityWebRequest` is a libcurl inside `libunity.so`. It registers its verify callback through a UnityTls
+table too, same slot, but in a second copy: libunity builds one table for itself and one for the C#
+runtime, which differ in one entry (`create_client` has a workaround for Mono's ABI). Read in Unity
+2021.3, 6000.0, 6000.3 and 6000.7.
+
+- **Found by shape, in `.bss` only**: the header (a u64 that is 1, then two small protocol numbers)
+  and 22 libunity code pointers. C++ vtables are also long runs of code pointers, but they are in
+  RELRO, which is not searched.
+- **Found at the first `connect`.** The table is built when curl first starts, and no exported
+  function says so. libunity's import of `connect` is called after that and before the handshake, so
+  one import slot replaces a polling thread. The search repeats until both copies are swapped, because
+  the engine can open a connection of its own before curl starts.
+- `trust_proxy_ca` stays automatic for Unity until a phone confirms this. It leaves a line in the
+  app's mount list, and this does not.
+
 ### The redirect ends in a relay, not at the proxy (owner request, 2026-12-22)
 
 With DNAT alone the proxy receives a bare TLS connection and has to guess the server from the TLS

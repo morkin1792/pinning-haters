@@ -94,6 +94,36 @@ bool inside(const got::Library& lib, const void* addr, bool executable) {
     return false;
 }
 
+// Swaps the entry in one table. True when the table is ours afterwards.
+bool patch_table(const got::Library& unity, void* table) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;  // the start-up thread and connect_hook
+    auto** slots = reinterpret_cast<void**>(static_cast<char*>(table) + kTableHeader);
+    void** const slot = &slots[kSetVerifySlot];
+    void* const ours = reinterpret_cast<void*>(&set_verify_hook);
+    pthread_mutex_lock(&lock);
+    void* const current = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    bool done = current == ours;
+    // Every entry up to ours must be code in libunity; anything else means another layout.
+    bool known = !done;
+    for (size_t i = 0; known && i <= kSetVerifySlot; i++) known = inside(unity, slots[i], true);
+    if (known && g_set_verify && g_set_verify != reinterpret_cast<SetVerify>(current)) {
+        PH_LOGW("[unity_il2cpp] two UnityTls tables register the verify callback through different functions; one left alone");
+        known = false;
+    }
+    if (known) {
+        // The original is recorded before the swap, so the wrapper never runs without it.
+        g_set_verify = reinterpret_cast<SetVerify>(current);
+        if (inside(unity, slot, false)) {
+            done = got::hook_slot(unity, slot, ours) != nullptr;
+        } else {  // heap memory: already writable
+            __atomic_store_n(slot, ours, __ATOMIC_SEQ_CST);
+            done = true;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    return done;
+}
+
 void patch_dotnet_tls(const Api& api) {
     got::Library unity{};
     if (!got::find_library("libunity.so", &unity)) return;
@@ -105,29 +135,66 @@ void patch_dotnet_tls(const Api& api) {
     void* table = nullptr;
     for (int waited = 0; !(table = __atomic_load_n(stored, __ATOMIC_ACQUIRE)) && waited < 10000; waited += 20)
         usleep(20 * 1000);
-    if (!table) {
+    if (!table)
         PH_LOGW("[unity_il2cpp] libunity never installed its UnityTls interface; .NET TLS not patched");
-        return;
-    }
-    auto** slots = reinterpret_cast<void**>(static_cast<char*>(table) + kTableHeader);
-    // Every entry up to ours must be code in libunity; anything else means another layout.
-    for (size_t i = 0; i <= kSetVerifySlot; i++)
-        if (!inside(unity, slots[i], true)) {
-            PH_LOGW("[unity_il2cpp] UnityTls interface entry %zu is not libunity code: unknown layout, .NET TLS not patched", i);
-            return;
-        }
-    void** slot = &slots[kSetVerifySlot];
-    if (inside(unity, slot, false)) {
-        g_set_verify = reinterpret_cast<SetVerify>(*slot);
-        if (!got::hook_slot(unity, slot, reinterpret_cast<void*>(&set_verify_hook))) return;
-    } else {
-        // Heap memory: already writable. The original is recorded before the swap, so the wrapper
-        // never runs without it.
-        g_set_verify = reinterpret_cast<SetVerify>(*slot);
-        __atomic_store_n(slot, reinterpret_cast<void*>(&set_verify_hook), __ATOMIC_SEQ_CST);
-    }
-    PH_LOGI("[unity_il2cpp] .NET TLS (HttpClient, HttpWebRequest, SslStream) now accepts every certificate");
+    else if (!patch_table(unity, table))
+        PH_LOGW("[unity_il2cpp] UnityTls interface: unknown layout, .NET TLS not patched");
+    else
+        PH_LOGI("[unity_il2cpp] .NET TLS (HttpClient, HttpWebRequest, SslStream) now accepts every certificate");
 }
+
+}  // namespace
+
+// ---- Unity's own HTTP client (UnityWebRequest) ---------------------------------------------------
+//
+// UnityWebRequest is a libcurl inside libunity, and that curl registers its verify callback through
+// the same kind of table, slot included. Its table is a second copy: libunity builds one for its own
+// use and one for the C# runtime, each in a static of its own, the first time somebody asks. Nothing
+// exported points at curl's copy, so it is searched by its header (a u64 that is 1, then the oldest
+// and newest protocol) followed by libunity code pointers. Only zero-initialized data is searched:
+// that is where both copies are, and C++ vtables, the other long runs of code pointers, are not there.
+int patch_unity_tables(const got::Library& unity) {
+    struct Header {
+        uint64_t invalid_handle;
+        uint32_t min_protocol, max_protocol;
+    };
+    static_assert(sizeof(Header) == kTableHeader);
+    constexpr uint32_t kMaxProtocol = 15;  // 2 is TLS 1.2, 3 is TLS 1.3
+    constexpr size_t kTableBytes = kTableHeader + (kSetVerifySlot + 1) * sizeof(void*);
+    int tables = 0;
+    for (uint16_t i = 0; i < unity.phnum; i++) {
+        const ElfW(Phdr)& p = unity.phdr[i];
+        if (p.p_type != PT_LOAD || !(p.p_flags & PF_W)) continue;
+        const uintptr_t end = unity.bias + p.p_vaddr + p.p_memsz;
+        for (uintptr_t a = (unity.bias + p.p_vaddr + p.p_filesz + 7) & ~uintptr_t{7}; a + kTableBytes <= end; a += 8) {
+            const auto* h = reinterpret_cast<const Header*>(a);
+            if (h->invalid_handle != 1 || !h->min_protocol || h->min_protocol > h->max_protocol ||
+                h->max_protocol > kMaxProtocol)
+                continue;
+            if (patch_table(unity, reinterpret_cast<void*>(a))) tables++;
+        }
+    }
+    return tables;
+}
+
+void* orig_connect = nullptr;
+
+// curl's table exists from its first use on, which no exported function announces; its first
+// connection comes after that and before the handshake.
+int connect_hook(int fd, const sockaddr* address, socklen_t length) {
+    static int known = 0;
+    // Until both copies are ours: a connection of the engine itself can come before curl's first.
+    // The search reads about a megabyte, nothing next to a connection.
+    if (__atomic_load_n(&known, __ATOMIC_RELAXED) < 2) {
+        got::Library unity{};
+        const int now = got::find_library("libunity.so", &unity) ? patch_unity_tables(unity) : 0;
+        if (__atomic_exchange_n(&known, now, __ATOMIC_RELAXED) < now)
+            PH_LOGI("[unity_il2cpp] UnityTls tables accepting every certificate: %d (UnityWebRequest, .NET)", now);
+    }
+    return reinterpret_cast<decltype(&connect_hook)>(orig_connect)(fd, address, length);
+}
+
+namespace {
 
 // ---- TLS written in C# --------------------------------------------------------------------------
 //

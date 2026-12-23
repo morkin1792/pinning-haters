@@ -142,6 +142,11 @@ const NativeTarget kNativeTargets[] = {
     // its code pointer (heap data) is swapped once the runtime is up. tls/unity_il2cpp.h.
     {"libil2cpp.so", "CertificateHandler.ValidateCertificateNative", "libil2cpp.so", nullptr, nullptr, PATTERN, Tier::MAX,
      SurfaceId::UNITY_IL2CPP, "Unity C# CertificateHandler (IL2CPP MethodInfo code pointer)", &unity_il2cpp::install},
+    // UnityWebRequest's trust check: curl inside libunity asks through a table that only exists once it is
+    // used, so the first connection looks for it.
+    {"libc.so", "connect", "libunity.so", FN(unity_il2cpp::connect_hook), &unity_il2cpp::orig_connect, GOT_IN_CONSUMER,
+     Tier::MAX, SurfaceId::UNITY_IL2CPP, "UnityWebRequest trust check (UnityTls table, found at the first connection)",
+     nullptr, nullptr, true},
     // HttpEngine, the Cronet inside Android: its pins arrive through one native method, whose entry in the
     // library's JNI registration table (RELRO) is swapped before the library registers it. The trust
     // part runs once at start-up through JNI. The file name changed with the module's versions.

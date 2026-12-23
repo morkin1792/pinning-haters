@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// patch_csharp_tls over a made-up runtime, and interface_static: decoding where
-// il2cpp_unity_install_unitytls_interface stores libunity's UnityTls table. The instruction words are the ones of Unity 6000.7's libil2cpp (arm64); the decoder never
+// patch_csharp_tls over a made-up runtime, patch_unity_tables over a made-up libunity, and
+// interface_static: decoding where il2cpp_unity_install_unitytls_interface stores libunity's UnityTls
+// table. The instruction words are the ones of Unity 6000.7's libil2cpp (arm64); the decoder never
 // executes them, so the host architecture does not matter.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #include "tls/unity_il2cpp.h"
 #include "log/log.h"
@@ -103,8 +105,43 @@ int test_csharp_tls() {
     return 0;
 }
 
+// A made-up libunity: one page of "code" and one of data, whose zero-initialized part holds two
+// UnityTls tables with one different entry before the verify one, as in the real library.
+int test_unity_tables() {
+    auto* mem = static_cast<uint8_t*>(mmap(nullptr, 0x2000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    CHECK(mem != MAP_FAILED);
+    const auto base = reinterpret_cast<uintptr_t>(mem);
+    ElfW(Phdr) ph[2]{};
+    ph[0].p_type = ph[1].p_type = PT_LOAD;
+    ph[0].p_flags = PF_R | PF_X;
+    ph[0].p_vaddr = 0, ph[0].p_memsz = ph[0].p_filesz = 0x1000;
+    ph[1].p_flags = PF_R | PF_W;
+    ph[1].p_vaddr = 0x1000, ph[1].p_filesz = 0x400, ph[1].p_memsz = 0x1000;
+    const ph::got::Library unity{base, ph, 2, "libunity.so"};
+    auto table = [&](size_t off, uintptr_t code) {
+        auto* w = reinterpret_cast<uint64_t*>(mem + off);
+        w[0] = 1, w[1] = uint64_t{3} << 32 | 2;
+        for (size_t i = 0; i < 34; i++) w[2 + i] = code + 16 * i;
+        return w + 2;
+    };
+    CHECK(ph::unity_il2cpp::patch_unity_tables(unity) == 0);  // not built yet
+    uint64_t* initialized = table(0x1100, base + 0x100);  // same bytes, but not in the zero-initialized part
+    uint64_t* foreign = table(0x1c00, base + 0x5000);  // entries that are not libunity code
+    uint64_t* dotnet = table(0x1500, base + 0x100);
+    dotnet[16] = base + 0x800;
+    CHECK(ph::unity_il2cpp::patch_unity_tables(unity) == 1);
+    uint64_t* curl = table(0x1808, base + 0x100);
+    CHECK(ph::unity_il2cpp::patch_unity_tables(unity) == 2);
+    CHECK(ph::unity_il2cpp::patch_unity_tables(unity) == 2);  // again: still two, nothing stacked
+    CHECK(curl[21] == dotnet[21] && curl[21] != base + 0x100 + 16 * 21);
+    CHECK(curl[20] == base + 0x100 + 16 * 20 && curl[22] == base + 0x100 + 16 * 22);
+    CHECK(initialized[21] == base + 0x100 + 16 * 21 && foreign[21] == base + 0x5000 + 16 * 21);
+    munmap(mem, 0x2000);
+    return 0;
+}
+
 int main() {
-    if (test_csharp_tls()) return 1;
+    if (test_csharp_tls() || test_unity_tables()) return 1;
     // Same layout as the library: the export at 0x14ae0a8 is `b 0x14ffe74`; there
     // `adrp x8, 0x34f7000; str x0, [x8, #0x2f0]; ret`. A 4 KiB-aligned buffer keeps the page math.
     const size_t export_at = 0x0a8, impl_at = 0x0a8 + (0x14ffe74 - 0x14ae0a8);
