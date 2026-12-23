@@ -76,8 +76,12 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   not. Mono-backend Unity builds are not a target: Unity 6000.7 refuses
   to build Mono for ARM64 ("select at least one supported CPU architecture"), and Google Play has
   required 64-bit since 2019, so a Unity game on Play is IL2CPP.
-- **Xamarin / .NET MAUI `ServerCertificateValidationCallback`** lives in Mono assemblies, not in DEX.
-  `compat`, Phase 2. Reported as `xamarin_mono`.
+- **C# checks after the handshake in old Xamarin.Android.** The validation callback is reached
+  (`xamarin_mono`), but it still sees the proxy's certificate: `real_chain` does not cover Mono's own
+  TLS. An app that keeps what the callback saw, or compares `SslStream.RemoteCertificate` later, notices.
+  TLS written in C# (BouncyCastle) is reached in Unity only. .NET 6 and later use Android's TLS, where
+  .NET reads its own verdict again after the handshake; there `real_chain` (on by default) is what
+  makes a pin in C# pass.
 - **Pins written in Go or Rust.** `crypto/tls` in a gomobile library and rustls in a Rust library verify
   inside their own code, with no symbol and no table to reach. What they *trust* can be changed: the
   system CA folder (`trust_proxy_ca`, automatic for gomobile), a public root list compiled into a Rust

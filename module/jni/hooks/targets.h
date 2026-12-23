@@ -37,7 +37,7 @@ enum class SurfaceId : uint8_t {
     STATIC_OPENSSL,     // statically linked OpenSSL in an app-private library (SSL_METHOD table swap, max)
     DART_PINNING,       // Flutter pin plugins: their Android-side check is a DEX target; pure-Dart compares are a marker
     UNITY_IL2CPP,       // C# pinning compiled by IL2CPP (compat, Phase 2)
-    XAMARIN_MONO,       // ServerCertificateValidationCallback in Mono assemblies (compat, Phase 2)
+    XAMARIN_MONO,       // Xamarin.Android's own TLS (Mono's BoringSSL): pinning written in C#
     GO_TLS,             // Go crypto/tls statically linked into an app library (gomobile); marker only
     RUST_TLS,           // rustls in an app library: its built-in roots, or its Java half (rustls-platform-verifier)
     AOT,                // oat eviction / stat fallback

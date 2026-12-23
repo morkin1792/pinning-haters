@@ -146,7 +146,7 @@ static int jni_tables() {
 
 // CONSCRYPT: a BoringSSL that also registers Conscrypt's native methods.
 // SHARED: OpenSSL's own libssl.so and libcrypto.so, or BoringSSL's libcrypto.so. No backend here may claim one.
-enum class Expect { BORINGSSL, CONSCRYPT, OPENSSL, HTTP_ENGINE, SHARED, RUST };
+enum class Expect { BORINGSSL, CONSCRYPT, OPENSSL, HTTP_ENGINE, SHARED, RUST, OLD_BORINGSSL };
 
 // Loads an ELF file the way the dynamic linker would lay it out, enough for read-only scanning.
 static int locate_in_file(const char* path, Expect expect) {
@@ -366,6 +366,15 @@ static int locate_in_file(const char* path, Expect expect) {
     CHECK(!has_openssl);
     CHECK(!openssl_table::is_openssl(lib));
     CHECK(connect_slot == nullptr);
+    if (expect == Expect::OLD_BORINGSSL) {
+        // From before the method table: nothing may be written, whatever pointer lies nearest.
+        CHECK(has_strings && slot == nullptr);
+        CHECK(boringssl_table::install(lib) == PatternResult::FAILED);
+        printf("%s: BoringSSL without the method table, refused\n", path);
+        munmap(region, span);
+        munmap(file, st.st_size);
+        return 0;
+    }
     CHECK(slot != nullptr);
     const uintptr_t fn = reinterpret_cast<uintptr_t>(*slot) - lib.bias;
     const uintptr_t slot_off = reinterpret_cast<uintptr_t>(slot) - lib.bias;
@@ -465,6 +474,10 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--absent") == 0) {
             expect = Expect::OPENSSL;
+            continue;
+        }
+        if (strcmp(argv[i], "--old") == 0) {
+            expect = Expect::OLD_BORINGSSL;
             continue;
         }
         if (strcmp(argv[i], "--http-engine") == 0) {

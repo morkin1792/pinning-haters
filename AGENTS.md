@@ -1801,3 +1801,19 @@ source retries without it when the server did not negotiate it.
   exception would need new code in the DEX, which the in-place patch cannot add.
 - **libcurl's pinned key** is dropped in the caller's import of `curl_easy_setopt`. The option numbers
   are part of libcurl's ABI. libcurl linked into its caller has no such import; there `real_chain` answers its pin check.
+
+### Xamarin's own TLS: through the name lookup (2026-12-23)
+
+`libmono-btls-shared.so` holds a BoringSSL from before the x509 method table. The table locator still
+found the two purpose strings in it and took the nearest pointer below them, an unrelated GOT slot, and
+reported the library as reached. Two consequences:
+
+- **A located table must look like one.** The neighbours of the verifier's slot have to point close to the
+  verifier (`TABLE_SPREAD`), not merely into code. In every library with the table they are within
+  1.6 KB; in this one 80 KB or more. The same test guards the `real_chain` slot, which would otherwise
+  have overwritten a data pointer. When a library has symbols, check a new hit against them.
+- **The hook sits between C# and the library.** Mono resolves native functions by name, so the `dlsym`
+  slot of its runtime is taken and one name is answered with a wrapper. All other lookups are tail calls,
+  because the linker uses the caller's address for `RTLD_DEFAULT` and `RTLD_NEXT`.
+- The row is keyed to the TLS library, not to the runtime: .NET 6 and later ship the same runtime without
+  it, use Android's TLS, and are left alone.

@@ -95,7 +95,7 @@ named app) settles.
 | The relay on KernelSU and Magisk | The companion must be allowed to listen on a loopback address and to connect out in that root manager's SELinux domain. When it cannot listen, the launch log says `(no relay)` and the traffic goes straight to the proxy as before. |
 | A relocated OkHttp with a certificate transparency interceptor | The interceptor patch needs OkHttp's own `Interceptor.Chain` name; with a relocated one it reports `no_callee`. The other half of that surface does not depend on it. |
 | OkHttp 2 rows | Patch correctly in the fixture; no real app with them was at hand. |
-| .NET (MAUI, Xamarin) | Expected to work through Android's TLS; no fixture. |
+| .NET (MAUI, Xamarin) | No fixture, never run on a phone. .NET 6 and later go through Android's TLS; the pieces are covered, and code built on `SslStream` depends on `real_chain`. Old Xamarin.Android with its own TLS is covered by `xamarin_mono`, tested on the host with stand-in libraries. |
 | Client certificate through a proxy that requests one | Only the direct capture was exercised. |
 | Hiding the host's library on KernelSU, Magisk and Zygisk Next 1.5+ | Verified with Zygisk Next 1.4.5 on APatch only. Magisk maps modules from a memfd, not from `/data/adb`; whether its own library shows a path there is unverified. |
 | Embedded Cronet 143 and later | The fixture uses Cronet 119. A reviewer reports Chromium switching to its own root store and verifier; WebView 157 on the K20 still goes through the patched Java verifier. Build the fixture with a current Cronet. |

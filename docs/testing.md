@@ -51,6 +51,9 @@ What runs, in order:
    on a rooted device; a new build that breaks the locator fails here, before it fails on a device.
    Run once on 2026-12-22 over 21 official release engines, Flutter 2.0.0 to 3.50.4: the slot was
    found in all of them, and matched the symbol table in the seven that ship one.
+   Libraries after `--old` are BoringSSL from before the method table: same strings, and the locator must
+   refuse them. The runner passes `tools/reference-libs/boringssl-old/*.so` (gitignored):
+   `libmono-btls-shared.so` from an old Xamarin.Android app.
    Libraries after `--http-engine` must yield the pin method's entry of `tls/http_engine.cpp`. The
    runner passes `tools/reference-libs/httpengine/*.so` (gitignored): the Cronet inside the Tethering
    module of the Android 14, 15, 16 and 17 images.

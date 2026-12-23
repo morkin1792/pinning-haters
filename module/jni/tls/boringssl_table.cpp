@@ -63,6 +63,14 @@ size_t find_strings(const Segment* segs, size_t n, const char* needle, uintptr_t
     return found;
 }
 
+// The functions of the x509 method table are compiled from one source file and stay together: at most
+// 1.6 KB from the verifier for the nine members on either side in every build looked at. Pointers that
+// are further apart are not the table. (A BoringSSL from before the table exists has the same strings,
+// and the nearest pointer below them is then some unrelated GOT entry.)
+constexpr uintptr_t TABLE_SPREAD = 16 * 1024;
+
+bool same_table(uintptr_t a, uintptr_t b) { return (a > b ? a - b : b - a) <= TABLE_SPREAD; }
+
 // Greatest pointer in RELRO (falling back to every writable segment) that lands in executable memory
 // at most 4 KiB before `ref`: the start of the function containing `ref`, provided that function is
 // in a pointer table at all. The ssl_crypto_x509_* functions sit next to each other and all are in
@@ -98,7 +106,7 @@ void** table_slot_for(const got::Library& lib, const Segment* segs, size_t nsegs
         for (size_t s = 0; s < nsegs && !readable; s++)
             readable = (segs[s].flags & PF_R) && reinterpret_cast<uintptr_t>(at) >= segs[s].start &&
                        reinterpret_cast<uintptr_t>(at) + sizeof(*at) <= segs[s].end;
-        if (readable && in_exec(segs, nsegs, *at)) neighbours++;
+        if (readable && in_exec(segs, nsegs, *at) && same_table(*at, best_value)) neighbours++;
     }
     return neighbours >= 4 ? best : nullptr;
 }
@@ -264,11 +272,10 @@ PatternResult install(const got::Library& lib) {
     void* const current = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
     if (current == ours) return PatternResult::APPLIED;
     // real_chain: the member three slots up parses the peer chain into the session. Only taken when
-    // it is a code pointer of this library, like every other member of the table.
+    // it is a function next to the verifier, like every other member of the table.
     void** const cache_slot = slot - (VERIFY_MEMBER - CACHE_MEMBER);
     void* cache_current = g_cache_hook ? __atomic_load_n(cache_slot, __ATOMIC_ACQUIRE) : nullptr;
-    const auto cache_addr = reinterpret_cast<uintptr_t>(cache_current);
-    if (cache_current && (cache_addr < start || cache_addr >= end)) cache_current = nullptr;
+    if (!same_table(reinterpret_cast<uintptr_t>(cache_current), reinterpret_cast<uintptr_t>(current))) cache_current = nullptr;
     g_hooked[g_hooked_count] = {start, end, slot, current, cache_current};
     __atomic_store_n(&g_hooked_count, g_hooked_count + 1, __ATOMIC_RELEASE);
     if (cache_current) {

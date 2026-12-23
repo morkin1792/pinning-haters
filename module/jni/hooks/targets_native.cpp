@@ -11,6 +11,7 @@
 #include "../tls/boringssl_table.h"
 #include "../tls/conscrypt_chain.h"
 #include "../tls/http_engine.h"
+#include "../tls/mono_btls.h"
 #include "../tls/openssl_table.h"
 #include "../tls/rust_roots.h"
 #include "../tls/tls_hooks.h"
@@ -167,6 +168,11 @@ const NativeTarget kNativeTargets[] = {
     {"<app-private library>", "webpki roots", nullptr, nullptr, nullptr, PATTERN, Tier::MAX, SurfaceId::RUST_TLS,
      "rustls with a built-in public root list (the proxy's CA takes the place of one entry)", &rust_roots::install,
      PH_CHROMIUM_LIBS "|libflutter.so"},
+    // Xamarin.Android's own TLS: how C# registers its verify callback. The slots are in the Mono runtime,
+    // taken when this library is loaded. tls/mono_btls.h.
+    {"libmono-btls-shared.so", "mono_btls_ssl_ctx_set_cert_verify_callback", "libmono-btls-shared.so", nullptr, nullptr,
+     PATTERN, Tier::MAX, SurfaceId::XAMARIN_MONO, "Mono's BoringSSL verify callback (dlsym slot of the Mono runtime)",
+     &mono_btls::install},
     // Unity IL2CPP: every CertificateHandler's verdict goes through one MethodInfo of the base class;
     // its code pointer (heap data) is swapped once the runtime is up. tls/unity_il2cpp.h.
     {"libil2cpp.so", "CertificateHandler.ValidateCertificateNative", "libil2cpp.so", nullptr, nullptr, PATTERN, Tier::MAX,
@@ -191,7 +197,6 @@ const size_t kNativeTargetCount = sizeof(kNativeTargets) / sizeof(kNativeTargets
 const RuntimeMarker kRuntimeMarkers[] = {
     {"libapp.so", SurfaceId::DART_PINNING, Tier::COMPAT,
      "Dart AOT snapshot; a pure-Dart peerCertificate comparison would live here and no hook reaches it: set real_chain for the package. Plugin-based checks (http_certificate_pinning, ssl_pinning_plugin) are Java and are patched when present"},
-    {"libmonosgen-2.0.so", SurfaceId::XAMARIN_MONO, Tier::COMPAT, "ServerCertificateValidationCallback lives in Mono assemblies"},
     {"libcronet.*", SurfaceId::CRONET, Tier::BALANCED, "Cronet statically links BoringSSL; its Java verifier and pin APIs are patched in the DEX (chromium, cronet_pins)"},
     // Stacks that live in a library named after the app, found by a string they always carry.
     {"<app-private library>", SurfaceId::GO_TLS, Tier::COMPAT,

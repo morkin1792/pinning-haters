@@ -7,6 +7,9 @@ All notable changes to pinning-haters are recorded here. The format follows
 
 ### Added
 
+- `xamarin_mono` is no longer only a marker: Xamarin.Android apps from before .NET 6 that do TLS with
+  Mono's own BoringSSL accept the proxy, also when they pin in C#. Tested on the host with stand-in
+  libraries; not yet seen on a device.
 - `rust_tls` is no longer only a marker: Rust apps that trust the public root list compiled into their
   library (`webpki-roots`, `webpki-root-certs`) accept the proxy, because its CA takes the place of one
   little-used entry; apps that use `rustls-platform-verifier` have its Java check patched. Tested on the
@@ -134,6 +137,11 @@ All notable changes to pinning-haters are recorded here. The format follows
   pinning written in Dart now passes. The test app's `post_handshake_digest` compares against real
   pins (`testPins`) and gains `okhttp_real_pins`; `tests/flutter-app` is a new Flutter fixture with
   the two Dart pinning recipes. Verified on Android 11 (APatch + Zygisk Next) only.
+
+### Fixed
+
+- `static_boringssl` took an unrelated pointer for the certificate check in libraries with a BoringSSL
+  that predates its method table, and reported them as reached. Such a library is now refused.
 
 ## [0.2.0] - 2026-11-12
 

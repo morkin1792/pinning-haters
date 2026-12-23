@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(pinning_haters_host_tests CXX)
+project(pinning_haters_host_tests C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(JNI ${CMAKE_CURRENT_SOURCE_DIR}/../module/jni)
@@ -31,11 +31,21 @@ add_executable(test_unity_il2cpp host/test_unity_il2cpp.cpp ${JNI}/tls/unity_il2
 target_include_directories(test_unity_il2cpp PRIVATE ${JNI})
 target_link_libraries(test_unity_il2cpp PRIVATE pthread)
 
+# Stand-ins under the names the hook looks for, loaded at run time.
+add_library(mono_runtime MODULE mono_btls/runtime.c)
+set_target_properties(mono_runtime PROPERTIES OUTPUT_NAME monosgen-2.0)
+add_library(mono_btls_shared MODULE mono_btls/btls.c)
+set_target_properties(mono_btls_shared PROPERTIES OUTPUT_NAME mono-btls-shared)
+add_executable(test_mono_btls host/test_mono_btls.cpp ${JNI}/tls/mono_btls.cpp ${JNI}/got/got_hook.cpp)
+target_include_directories(test_mono_btls PRIVATE ${JNI})
+target_link_libraries(test_mono_btls PRIVATE pthread)
+add_dependencies(test_mono_btls mono_runtime mono_btls_shared)
+
 add_executable(test_relay host/test_relay.cpp ${JNI}/companion_relay.cpp ${JNI}/companion_net.cpp)
 target_include_directories(test_relay PRIVATE ${JNI})
 target_link_libraries(test_relay PRIVATE pthread)
 
-foreach(t test_dex_patcher test_got test_config test_boringssl_table test_self_remap test_unity_il2cpp test_relay)
+foreach(t test_dex_patcher test_got test_config test_boringssl_table test_self_remap test_unity_il2cpp test_mono_btls test_relay)
     target_compile_options(${t} PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer -g)
     target_link_options(${t} PRIVATE -fsanitize=address,undefined)
 endforeach()
