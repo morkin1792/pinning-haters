@@ -93,10 +93,9 @@ const JavaTarget kJavaTargets[] = {
     // is what the verifier patch above produces, unless the app turned that exemption off
     // (enablePublicKeyPinningBypassForLocalTrustAnchors(false)); then native code enforces the pins
     // and the request dies with ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN. Both builder methods become
-    // `return this`: no pin is ever registered and the exemption keeps its default (on). The names
-    // are the contract between Cronet's API and implementation jars, so minification keeps them.
-    // Embedded Cronet only: android.net.http.HttpEngine is precompiled boot class path code, which no
-    // DEX patch reaches. tls/http_engine.cpp covers it through JNI.
+    // `return this`: no pin is ever registered and the exemption keeps its default (on). An app's
+    // shrinker may rename these methods or fold them into the app's own code; the native `cronet` row
+    // drops the pins then, and in the Cronet that Google Play Services brings.
     {"Lorg/chromium/net/impl/CronetEngineBuilderImpl;", "addPublicKeyPins",
      "(Ljava/lang/String;Ljava/util/Set;ZLjava/util/Date;)Lorg/chromium/net/impl/CronetEngineBuilderImpl;", RETURN_THIS,
      Tier::MAX, SurfaceId::CRONET_PINS, "Cronet CronetEngineBuilderImpl.addPublicKeyPins"},

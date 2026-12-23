@@ -782,7 +782,8 @@ calling up into Java (`X509Util.verifyServerCertificates` → `X509TrustManagerE
 own code, never through conscrypt's `cert_verify_callback`. There is no conscrypt SSL object in the
 path, so the wrapped callback never runs. The table already treats Cronet as a `balanced` pattern
 target (`libcronet.*` runtime marker); docs follow the table. Platform trust *in a Cronet app* is
-therefore unreached at `max` until the Phase 1.5 pattern backend exists.
+therefore unreached at `max` until the Phase 1.5 pattern backend exists. (**SUPERSEDED**: the Java
+verifier is patched since 2026-10-25, the pins natively since 2026-12-23; both entries are below.)
 
 ### `libssl.so` / `libcrypto.so` are not always in the conscrypt APEX payload
 
@@ -1778,7 +1779,7 @@ module, so names and layout do not follow the Android version. Everything is fou
   method is registered again with `RegisterNatives`, the public JNI call. The result is the same
   function pointer the table swap leads to, so it adds no new kind of trace, and it does not touch the
   method's entry point.
-- `cronet` markers skip libraries under `/apex/`.
+- Libraries under `/apex/` are this row's; the same library anywhere else is the `cronet` row's.
 
 Host tests only. The K20 is Android 11 and has no HttpEngine.
 
@@ -1817,3 +1818,25 @@ reported the library as reached. Two consequences:
   because the linker uses the caller's address for `RTLD_DEFAULT` and `RTLD_NEXT`.
 - The row is keyed to the TLS library, not to the runtime: .NET 6 and later ship the same runtime without
   it, use Android's TLS, and are left alone.
+
+### Cronet in minified apps and from Google Play Services (2026-12-23)
+
+Run over current files instead of the fixture, the Java rows missed two things R8 does to Cronet.
+
+- **The pin methods disappear.** With one implementation behind Cronet's builder interface, R8 folds
+  `addPublicKeyPins` into the app's code. The native method every pin ends in stays, because JNI
+  registers it by name and signature, so the table swap written for HttpEngine is now also a row for any
+  library with `cronet` in its name. The two Java rows stay: they cost nothing and work without the table.
+- **The verifier is folded into the method we patch.** `X509Util`'s static verifier had one caller left,
+  so there is no static method to call. The body reads two holder objects, system roots first and test
+  roots second, and calls the same instance method on each. The patch takes the ids from the body and
+  calls the second one. A body that reads only one holder is not that shape and is left alone.
+- That patch cannot be found again in a DEX it already changed, because the new body reads one holder.
+  A mapping is patched once (`adler32_hook` answers a second look from its record), so this only
+  matters to tests.
+- **A second look at a patched JNI table** used to miss its own entry, because the replacement is not
+  code of that library, and reported `pattern_not_found` for a library that was patched. The scan now
+  accepts an entry this module wrote (`got::is_hooked`).
+
+The other rows were run over the same way: Conscrypt 2.5.2 to 2.10.0, OkHttp 5.5.1, WebView and Chrome
+159. They needed no change. Host only.

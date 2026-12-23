@@ -86,6 +86,7 @@ PatternResult install(const got::Library& lib) {
     // Not the method's name: that is also a BoringSSL function, which other libraries mention.
     if (!got::segments_contain(lib, kEnd)) return PatternResult::ABSENT;
     void** slot = locate_slot(lib);
+    if (slot && got::is_hooked(slot)) return PatternResult::APPLIED;
     if (!slot || g_copies == MAX_COPIES) return PatternResult::FAILED;
     g_original[g_copies] = reinterpret_cast<PeerCertificates>(*slot);
     return got::hook_slot(lib, slot, reinterpret_cast<void*>(kReplacements[g_copies++])) ? PatternResult::APPLIED

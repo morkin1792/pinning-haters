@@ -188,6 +188,10 @@ const NativeTarget kNativeTargets[] = {
     {"libhttpengine.so", "CronetUrlRequestContext.addPkp", "libhttpengine.so|libmainlinecronet.*|libcronet.*", nullptr,
      nullptr, PATTERN, Tier::MAX, SurfaceId::HTTP_ENGINE, "HttpEngine public key pins (JNI registration table)",
      &http_engine::install},
+    // The same method in the Cronet an app ships or gets from Google Play Services, under any file name
+    // that still says cronet.
+    {"libcronet.*", "CronetUrlRequestContext.addPkp", "*cronet*", nullptr, nullptr, PATTERN, Tier::MAX, SurfaceId::CRONET,
+     "Cronet public key pins (JNI registration table)", &http_engine::install_app_cronet},
 };
 const size_t kNativeTargetCount = sizeof(kNativeTargets) / sizeof(kNativeTargets[0]);
 
@@ -197,7 +201,6 @@ const size_t kNativeTargetCount = sizeof(kNativeTargets) / sizeof(kNativeTargets
 const RuntimeMarker kRuntimeMarkers[] = {
     {"libapp.so", SurfaceId::DART_PINNING, Tier::COMPAT,
      "Dart AOT snapshot; a pure-Dart peerCertificate comparison would live here and no hook reaches it: set real_chain for the package. Plugin-based checks (http_certificate_pinning, ssl_pinning_plugin) are Java and are patched when present"},
-    {"libcronet.*", SurfaceId::CRONET, Tier::BALANCED, "Cronet statically links BoringSSL; its Java verifier and pin APIs are patched in the DEX (chromium, cronet_pins)"},
     // Stacks that live in a library named after the app, found by a string they always carry.
     {"<app-private library>", SurfaceId::GO_TLS, Tier::COMPAT,
      "Go crypto/tls statically linked (gomobile); verification and any VerifyPeerCertificate pin run inside Go code, no hook reaches them",

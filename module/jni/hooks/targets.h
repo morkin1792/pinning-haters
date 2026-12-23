@@ -30,10 +30,10 @@ enum class SurfaceId : uint8_t {
     PEER_CHAIN,         // real_chain: conscrypt's SSL_get0_peer_certificates returns the server's real chain
     HOSTNAME_VERIFIER,  // opt-in group, not pinning
     BUNDLED_TLS,        // app-shipped TLS: BoringSSL/OpenSSL with exported symbols, libcurl's pin, stacks written in Java/Kotlin
-    CRONET,             // cronet's bundled BoringSSL consumer
+    CRONET,             // Cronet's native side, the app's own or Google Play Services': public-key pins (JNI table)
     HTTP_ENGINE,        // android.net.http.HttpEngine: the system's own Cronet (Android 14+)
-    FLUTTER,            // libflutter.so internal BoringSSL (pattern, balanced)
-    STATIC_BORINGSSL,   // symbol-stripped BoringSSL in an app-private library (pattern, balanced)
+    FLUTTER,            // libflutter.so internal BoringSSL (x509 method table swap, max)
+    STATIC_BORINGSSL,   // symbol-stripped BoringSSL in an app-private library (x509 method table swap, max)
     STATIC_OPENSSL,     // statically linked OpenSSL in an app-private library (SSL_METHOD table swap, max)
     DART_PINNING,       // Flutter pin plugins: their Android-side check is a DEX target; pure-Dart compares are a marker
     UNITY_IL2CPP,       // C# pinning compiled by IL2CPP (compat, Phase 2)
@@ -68,7 +68,9 @@ enum class ReplacementKind : uint8_t {
     // then `return <inner static verifier>(args...)`, where the inner verifier is the only other
     // *static* method in the DEX with the same signature (X509Util.verifyServerCertificates, whatever
     // R8 renamed it to). The chain's own leaf becomes a trust anchor of Chromium's test trust store,
-    // so the real verifier succeeds and hands native a non-empty verified chain.
+    // so the real verifier succeeds and hands native a non-empty verified chain. Where R8 folded that
+    // static method into this one, the body names the verifier object for the test trust store, and the
+    // call goes to that one.
     CHROMIUM_TRUST_LEAF,
     // Anchor rows only: the method keeps its body and loses its calls to `callee` (each invoke becomes
     // nops). For a check that is one call in the middle of a method that also does the real work.

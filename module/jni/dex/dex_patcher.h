@@ -55,8 +55,15 @@ PatchResult patch_code_item_ok_result(CodeItem* code, size_t bytes_available, ui
 // has the patched method's own signature; both are static and index this DEX. Scratch is v0 when
 // the method has a free local; otherwise, if `last_param_droppable`, the last parameter register is
 // used and passed to the inner call as null (the 5-argument form's sctList).
+// With `holder`, inner_method is an instance method instead, called on `holder.field.get()`; that takes
+// a free local.
+struct ChromiumHolder {
+    uint32_t field;  // static field id
+    uint32_t get;    // method id, no arguments, returns the object inner_method is called on
+};
 PatchResult patch_code_item_chromium(CodeItem* code, size_t bytes_available, uint32_t add_root_method,
-                                     uint32_t inner_method, bool last_param_droppable);
+                                     uint32_t inner_method, bool last_param_droppable,
+                                     const ChromiumHolder* holder = nullptr);
 
 // `return chain.proceed(chain.request())` for an intercept(Chain) body. request_method and
 // proceed_method are method_ids indices in the same DEX (dex::View::find_method).

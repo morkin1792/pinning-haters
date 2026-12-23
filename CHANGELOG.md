@@ -7,6 +7,10 @@ All notable changes to pinning-haters are recorded here. The format follows
 
 ### Added
 
+- Cronet in minified apps and the Cronet that Google Play Services brings: public-key pins are dropped
+  in the native library (`cronet` is no longer only a marker), where a shrinker cannot hide them, and
+  `chromium` also patches the verifier where the shrinker folded two methods into one. Tested on the
+  host with the published files of Cronet 114 to 160; not yet seen on a device.
 - `xamarin_mono` is no longer only a marker: Xamarin.Android apps from before .NET 6 that do TLS with
   Mono's own BoringSSL accept the proxy, also when they pin in C#. Tested on the host with stand-in
   libraries; not yet seen on a device.

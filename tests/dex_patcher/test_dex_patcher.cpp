@@ -123,7 +123,7 @@ int main(int argc, char** argv) {
         } else if (t.surface == SurfaceId::RUST_TLS) {
             CHECK(m.patched == 1);
         } else if (t.surface == SurfaceId::CHROMIUM) {
-            CHECK(m.classes == 2);  // both rows name AndroidNetworkLibrary; it is there under two packages
+            CHECK(m.classes == 3);  // both rows name AndroidNetworkLibrary; it is there under three packages
             chromium_ok += m.patched;
             // the 3-argument overload is absent from the fixture: class present, method absent
             CHECK(r == (strstr(t.method_signature, "[B[B)") ? PatchResult::OK : PatchResult::METHOD_ABSENT));
@@ -137,7 +137,8 @@ int main(int argc, char** argv) {
     CHECK(hostname_ok == 4);  // OkHostnameVerifier's two overloads, a.c and its nested lambda-like class
     CHECK(bouncy_ok == 2);    // a.e.a's two overloads, one per BouncyCastle API; not the unrelated third
     CHECK(absent == 3);  // Apache: not in the fixture
-    CHECK(cronet_ok == 4 && chromium_ok == 2);  // org.chromium and its copy in com.vendor.chromium
+    CHECK(cronet_ok == 4);    // org.chromium and its copy in com.vendor.chromium
+    CHECK(chromium_ok == 3);  // the same two, and the folded shape in folded.net
     CHECK(reporter_ok == 1);
 
     // 1b. The interceptor pass-through: bytes are the 11-unit template with the DEX's own method ids
@@ -187,7 +188,6 @@ int main(int argc, char** argv) {
         CHECK(open(original.data(), original.size(), &vo0));
         const CodeItem* before = find_code(vo0, *cr);
         CHECK(before && before->ins_size == 5 && before->outs_size >= 5 && before->registers_size >= 6);
-        CHECK(patch_target(v, *cr) == PatchResult::OK);
         const int32_t add_root = v.find_method("Lorg/chromium/net/AndroidNetworkLibrary;", "addTestRootCertificate", "([B)V");
         const int32_t inner = v.find_static_method_by_proto(cr->method_signature, "Lorg/chromium/net/AndroidNetworkLibrary;");
         const int32_t x509 = v.find_method("Lorg/chromium/net/X509Util;", "verifyServerCertificates", cr->method_signature);
@@ -231,6 +231,61 @@ int main(int argc, char** argv) {
         // Too many parameters for a 4-bit scratch register.
         ci->registers_size = 17; ci->ins_size = 17; ci->outs_size = 17;
         CHECK(patch_code_item_chromium(ci, sizeof(raw), 7, 9, true) == PatchResult::NO_REGISTERS);
+    }
+
+    // 1c, folded shape: the static verifier is gone, so the program fetches the test verifier from its
+    // holder and calls that: const/4 s; aget-object s, p0, s; addTestRoot(s); sget-object s, TEST;
+    // s.get(); move-result-object s; s.verify(p0..p4); move-result-object s; return-object s.
+    JavaTarget folded{"Lfolded/net/AndroidNetworkLibrary;", "verifyServerCertificates",
+                      "([[BLjava/lang/String;Ljava/lang/String;[B[B)Lfolded/net/AndroidCertVerifyResult;",
+                      ReplacementKind::CHROMIUM_TRUST_LEAF, Tier::MAX, SurfaceId::CHROMIUM, "test"};
+    {
+        const char* holder = "Lfolded/net/TestRoots$Holder;";
+        const int32_t add_root = v.find_method(folded.class_descriptor, "addTestRootCertificate", "([B)V");
+        const int32_t system = v.find_field("Lfolded/net/TestRoots;", "SYSTEM", holder);
+        const int32_t test = v.find_field("Lfolded/net/TestRoots;", "TEST", holder);
+        const int32_t get = v.find_method(holder, "get", "()Lfolded/net/TestRoots$Verifier;");
+        const int32_t verify = v.find_method("Lfolded/net/TestRoots$Verifier;", "verify", folded.method_signature);
+        CHECK(add_root >= 0 && system >= 0 && test >= 0 && get >= 0 && verify >= 0);
+        const CodeItem* after = find_code(v, folded);
+        const uint16_t* insns = insns_of(after);
+        const uint16_t s = static_cast<uint16_t>(after->registers_size - after->ins_size - 1);
+        const uint16_t expect[CHROMIUM_TRUST_LEAF_MAX_UNITS] = {
+            static_cast<uint16_t>(0x0012 | s << 8), static_cast<uint16_t>(0x0046 | s << 8), static_cast<uint16_t>((s + 1) | s << 8),
+            0x0177, static_cast<uint16_t>(add_root), s,
+            static_cast<uint16_t>(0x0062 | s << 8), static_cast<uint16_t>(test),
+            0x0174, static_cast<uint16_t>(get), s, static_cast<uint16_t>(0x000c | s << 8),
+            0x0674, static_cast<uint16_t>(verify), s, static_cast<uint16_t>(0x000c | s << 8), static_cast<uint16_t>(0x0011 | s << 8)};
+        for (size_t u = 0; u < after->insns_size; u++)
+            CHECK(insns[u] == (u < CHROMIUM_TRUST_LEAF_MAX_UNITS ? expect[u] : OP_NOP));
+
+        // A body that knows one verifier only does not say which roots it has: left alone.
+        std::vector<uint8_t> copy = original;
+        View vc;
+        CHECK(open(copy.data(), copy.size(), &vc));
+        const CodeItem* code = find_code(vc, folded);
+        auto* units = const_cast<uint16_t*>(insns_of(code));
+        int turned = 0;
+        for (size_t i = 0; i + 1 < code->insns_size; i += insn_units(units + i, code->insns_size - i))
+            if ((units[i] & 0xff) == OPCODE_SGET_OBJECT && units[i + 1] == test) units[i + 1] = static_cast<uint16_t>(system), turned++;
+        CHECK(turned == 2);
+        const std::vector<uint16_t> one_verifier(units, units + code->insns_size);
+        const TargetMatch m = match_target(vc, folded, true);  // a package may differ, so the others match too
+        CHECK(m.methods == 3 && m.patched == 2);
+        CHECK(memcmp(units, one_verifier.data(), one_verifier.size() * sizeof(uint16_t)) == 0);
+
+        // Room for the object: a local before the parameters and an outgoing register for it.
+        alignas(4) uint8_t raw[sizeof(CodeItem) + 2 * 20] = {};
+        auto* ci = reinterpret_cast<CodeItem*>(raw);
+        const ChromiumHolder h{3, 4};
+        ci->registers_size = 6; ci->ins_size = 5; ci->outs_size = 5; ci->insns_size = 20;
+        CHECK(patch_code_item_chromium(ci, sizeof(raw), 7, 9, false, &h) == PatchResult::NO_REGISTERS);
+        ci->registers_size = 5; ci->outs_size = 6;
+        CHECK(patch_code_item_chromium(ci, sizeof(raw), 7, 9, true, &h) == PatchResult::NO_REGISTERS);
+        ci->registers_size = 6; ci->insns_size = 16;
+        CHECK(patch_code_item_chromium(ci, sizeof(raw), 7, 9, false, &h) == PatchResult::TOO_SMALL);
+        ci->insns_size = 17;
+        CHECK(patch_code_item_chromium(ci, sizeof(raw), 7, 9, false, &h) == PatchResult::OK);
     }
 
     // 1d. Matching without the package or the class name. Everything below ran in section 1.
@@ -492,7 +547,8 @@ int main(int argc, char** argv) {
             if (kJavaTargets[i].replacement == ReplacementKind::CHROMIUM_TRUST_LEAF && strstr(kJavaTargets[i].method_signature, "[B[B)")) cr = &kJavaTargets[i];
             if (kJavaTargets[i].replacement == ReplacementKind::RETURN_OK_RESULT) ok = &kJavaTargets[i];
         }
-        const Case cases[] = {{&kJavaTargets[0], 1}, {ct, INTERCEPTOR_PROCEED_UNITS}, {cr, 11}, {ok, RETURN_OK_RESULT_UNITS}};
+        const Case cases[] = {{&kJavaTargets[0], 1}, {ct, INTERCEPTOR_PROCEED_UNITS}, {cr, 11}, {ok, RETURN_OK_RESULT_UNITS},
+                              {&folded, CHROMIUM_TRUST_LEAF_MAX_UNITS}};
         int with_tries = 0;
         for (const Case& c : cases) {
             const CodeItem* ci = find_code(v, *c.t);
@@ -534,7 +590,7 @@ int main(int argc, char** argv) {
                 }
             }
         }
-        CHECK(with_tries == 4);  // every fixture method in this list carries a try block
+        CHECK(with_tries == 5);  // every fixture method in this list carries a try block
     }
 
     FILE* out = fopen(argv[2], "wb");

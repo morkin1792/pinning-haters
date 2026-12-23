@@ -99,9 +99,8 @@ the tables deliberately do not carry. See "Why the recipe system might never be 
 
 ## 4. Chromium that is not in the app's own DEX
 
-`android.net.http.HttpEngine` is done (surface `http_engine`), pending a device check. What is left is
-the Cronet that Google Play Services delivers: first a phone to see whether the DEX patches already
-reach it. If they do not, the table swap of `tls/http_engine.cpp` works on any Cronet library.
+Done, pending device checks: `android.net.http.HttpEngine` (surface `http_engine`) and the Cronet that
+Google Play Services delivers (surfaces `chromium` for trust and `cronet` for pins).
 
 ## 6. Gaps from the external review (2026-12-19)
 

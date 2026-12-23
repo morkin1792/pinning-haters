@@ -322,6 +322,14 @@ void* hook_slot(const Library& lib, void** slot, void* replacement) {
     return result;
 }
 
+bool is_hooked(void** slot) {
+    pthread_mutex_lock(&g_lock);
+    const Record* r = record_for(slot);
+    const bool hooked = r && __atomic_load_n(slot, __ATOMIC_ACQUIRE) == r->replacement;
+    pthread_mutex_unlock(&g_lock);
+    return hooked;
+}
+
 void* hook_in(const Library& lib, const char* symbol, void* replacement) {
     void** slots[MAX_SLOTS_PER_SYMBOL];
     const size_t n = find_slots(lib, symbol, slots, MAX_SLOTS_PER_SYMBOL);

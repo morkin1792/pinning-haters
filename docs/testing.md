@@ -56,7 +56,8 @@ What runs, in order:
    `libmono-btls-shared.so` from an old Xamarin.Android app.
    Libraries after `--http-engine` must yield the pin method's entry of `tls/http_engine.cpp`. The
    runner passes `tools/reference-libs/httpengine/*.so` (gitignored): the Cronet inside the Tethering
-   module of the Android 14, 15, 16 and 17 images.
+   module of the Android 14, 15, 16 and 17 images, and Cronet 119 to 160 as apps and Google Play Services
+   ship it. Each one is also patched, under both kinds of path.
    Libraries after `--shared` must be left alone by both table backends, with no `pattern_not_found`:
    OpenSSL's own `libssl.so` and `libcrypto.so`, and BoringSSL's `libcrypto.so`. The runner passes
    `tools/reference-libs/openssl-shared/*.so` (gitignored).

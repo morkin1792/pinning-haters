@@ -47,8 +47,9 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   covered (`http_engine` in `docs/coverage.md`) but has not been seen working on a device yet. It
   needs the proxy's CA: from the proxy set in `redirect`, which must be running when the app starts,
   or from the phone's user certificates. Without one the app keeps refusing the proxy.
-- **Cronet delivered by Google Play Services** is patched if that copy keeps the simple names of
-  Cronet's classes; the package may differ. Unverified.
+- **Cronet delivered by Google Play Services** is covered (`chromium` and `cronet` in
+  `docs/coverage.md`). The patches were checked against the files of one version (160); it has not been
+  seen working on a device yet.
 
 ## Never reachable (permanent)
 
@@ -121,11 +122,9 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   under the same condition: the build keeps its exports. `SSL_get0_verified_chain` still shows the proxy's.
 - **Apps on adopted storage** (`/mnt/expand/<uuid>/`) are not evicted by the companion and are
   reported with `reason=system_app`; the DEX path then relies on `aot.stat_hook_fallback` alone.
-- **Cronet.** Statically links BoringSSL, so the bundled-TLS slots do not exist; its own pin APIs
-  are a separate matter. `balanced` for the TLS stack; the pin APIs are neutralised at `max` in the
-  Java builder (`cronet_pins`), for embedded Cronet only. Reported as
-  `cronet`. Whether Cronet's default system-trust path passes through the conscrypt edge has not been
-  verified on a device; the module does not count on it.
+- **Cronet** verifies chains in Java, which is patched (`chromium`), and its pins are dropped in Java
+  and in its native library (`cronet_pins`, `cronet`). A Cronet whose verifier an app's shrinker
+  reshaped in a way the patch does not know reports `no_callee`; the two shapes seen so far are known.
 - **The `balanced` and `compat` tiers themselves.** No inline or pattern backend ships in v0.2.0.
   Raising the tier changes the coverage lines, not what is installed (`docs/stealth-tiers.md`).
 - **libcurl `CURLOPT_PINNEDPUBLICKEY`** is dropped where the app sets it, when libcurl is a shared

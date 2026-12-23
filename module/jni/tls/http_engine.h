@@ -26,6 +26,11 @@
 //   and the library registers its native methods from a table in RELRO. The table entry is pointed at
 //   a function that does nothing, between the library's load and its JNI_OnLoad. Android 17 loads the
 //   library in Zygote, before this module runs: there the method is registered again at start-up.
+//
+// An app's own Cronet, or the one Google Play Services hands to apps, is the same library with the same
+// table, so the pins part serves it too: an app's shrinker may fold the Java pin methods into the app's
+// own code, where no DEX patch can find them, and the table does not change with that. Its trust part
+// is a DEX patch (the `chromium` rows).
 namespace ph::http_engine {
 
 // `cas` is [uint32 len][DER]... (may be empty). Called once, after specialization and before install().
@@ -36,7 +41,8 @@ void add_roots(JNIEnv* env, const uint8_t* cas, size_t size);
 // Exposed for the host test: registers the do-nothing pin method over the one `lib` registered.
 bool register_add_pkp(JNIEnv* env, const got::Library& lib);
 
-PatternResult install(const got::Library& lib);
+PatternResult install(const got::Library& lib);             // Android's own copy
+PatternResult install_app_cronet(const got::Library& lib);  // any other copy
 
 // Exposed for the host test: the code pointer of the pin method's entry in the JNI registration table
 // (JNINativeMethod is {name, signature, fnPtr}), or nullptr unless exactly one entry qualifies.

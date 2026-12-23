@@ -199,18 +199,32 @@ void add_roots(JNIEnv* env, const uint8_t* cas, size_t size) {
     env->PopLocalFrame(nullptr);
 }
 
+namespace {
+
+bool part_of_android(const got::Library& lib) { return strncmp(lib.path, "/apex/", 6) == 0; }
+
+PatternResult drop_pins(const got::Library& lib) {
+    void** slot = locate_add_pkp_slot(lib);
+    return slot && got::hook_slot(lib, slot, reinterpret_cast<void*>(&add_pkp)) ? PatternResult::APPLIED
+                                                                                : PatternResult::FAILED;
+}
+
+}  // namespace
+
+// The file names overlap, so where the library is says which of the two rows it belongs to.
+PatternResult install_app_cronet(const got::Library& lib) {
+    return part_of_android(lib) ? PatternResult::ABSENT : drop_pins(lib);
+}
+
 PatternResult install(const got::Library& lib) {
-    // An app may ship a Cronet of its own under the same file name; its Java side is patched in the DEX.
-    if (strncmp(lib.path, "/apex/", 6) != 0) return PatternResult::ABSENT;
+    if (!part_of_android(lib)) return PatternResult::ABSENT;
     if (!g_trust_reason)
         log::coverage(SurfaceId::HTTP_ENGINE, "present=yes reachable=yes applied=1 target=X509Util");
     else
         log::coverage(SurfaceId::HTTP_ENGINE, "present=yes reachable=no reason=%s target=%s", g_trust_reason, g_trust_step);
     if (g_preloaded != Preloaded::NO)
         return g_preloaded == Preloaded::PATCHED ? PatternResult::APPLIED : PatternResult::FAILED;
-    void** slot = locate_add_pkp_slot(lib);
-    return slot && got::hook_slot(lib, slot, reinterpret_cast<void*>(&add_pkp)) ? PatternResult::APPLIED
-                                                                                : PatternResult::FAILED;
+    return drop_pins(lib);
 }
 
 }  // namespace ph::http_engine

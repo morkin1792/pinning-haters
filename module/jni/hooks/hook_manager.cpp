@@ -184,8 +184,10 @@ void snapshot() {
     }
 }
 
+// "name", "prefix*" or "*part*".
 bool name_matches(const char* pattern, const char* basename) {
     const size_t n = strlen(pattern);
+    if (n > 2 && pattern[0] == '*' && pattern[n - 1] == '*') return memmem(basename, strlen(basename), pattern + 1, n - 2);
     if (n && pattern[n - 1] == '*') return strncmp(pattern, basename, n - 1) == 0;
     return strcmp(pattern, basename) == 0;
 }
@@ -208,16 +210,19 @@ bool name_in_list(const char* patterns, const char* basename) {
     return false;
 }
 
-// "a.so|b*" → does `basename` name one of the candidates? A trailing '*' is a prefix match, so a
+// "a.so|b*" → does `basename` name one of the candidates? See name_matches; a
 // row can name a vendor's library family (libcashshieldptr*) without knowing each build's suffix.
 bool is_candidate(const char* candidates, const char* basename) { return name_in_list(candidates, basename); }
 
 // A wildcard PATTERN entry (any app-private library) stays off libraries that another PATTERN
-// entry names explicitly, so libflutter.so reports as `flutter`, not twice.
+// entry names explicitly, so libflutter.so reports as `flutter`, not twice. A "*part*" name is a guess
+// about what the file is and claims nothing.
 bool claimed_by_named_pattern_entry(const char* basename) {
     for (size_t i = 0; i < kNativeTargetCount; i++) {
         const NativeTarget& o = kNativeTargets[i];
-        if (o.style == HookStyle::PATTERN && o.consumer_library && is_candidate(o.consumer_library, basename)) return true;
+        if (o.style == HookStyle::PATTERN && o.consumer_library && *o.consumer_library != '*' &&
+            is_candidate(o.consumer_library, basename))
+            return true;
     }
     return false;
 }
@@ -353,8 +358,8 @@ void check_markers(const got::Library* libs, size_t count, bool seen[SURFACES]) 
                 if (!got::is_app_private(libs[i].path) || libs[i].bias == self_base()) continue;
                 if (name_in_list(PH_CHROMIUM_LIBS, base)) continue;
                 if (!got::segments_contain(libs[i], marker.needle)) continue;
-            } else if (!name_matches(marker.library, base) || strncmp(libs[i].path, "/apex/", 6) == 0) {
-                continue;  // Android's own Cronet is the http_engine surface, not a bundled one
+            } else if (!name_matches(marker.library, base)) {
+                continue;
             }
             seen[static_cast<int>(marker.surface)] = true;
             log::coverage(marker.surface, "present=yes reachable=no required_tier=%s current_tier=%s lib=%s note=\"%s\"",

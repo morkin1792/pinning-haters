@@ -330,7 +330,7 @@ PatchResult patch_code_item_ok_result(CodeItem* code, size_t bytes_available, ui
 }
 
 PatchResult patch_code_item_chromium(CodeItem* code, size_t bytes_available, uint32_t add_root_method,
-                                     uint32_t inner_method, bool last_param_droppable) {
+                                     uint32_t inner_method, bool last_param_droppable, const ChromiumHolder* holder) {
     if (bytes_available < sizeof(CodeItem)) return PatchResult::MALFORMED;
     const size_t units = code->insns_size;
     if (units > (bytes_available - sizeof(CodeItem)) / sizeof(uint16_t)) return PatchResult::MALFORMED;
@@ -344,12 +344,15 @@ PatchResult patch_code_item_chromium(CodeItem* code, size_t bytes_available, uin
 
     // R8 gives this method no locals at all (registers == ins), so the scratch register is the last
     // parameter, which the 5-argument form may legitimately pass as null (sctList).
+    // An instance call takes its object in the register right before the first parameter.
     const bool free_local = code->registers_size > ins;
-    if (!free_local && !last_param_droppable) return PatchResult::NO_REGISTERS;
-    const uint16_t scratch = free_local ? 0 : static_cast<uint16_t>(code->registers_size - 1);
+    if (!free_local && (!last_param_droppable || holder)) return PatchResult::NO_REGISTERS;
+    if (holder && (code->outs_size <= ins || ins == 255)) return PatchResult::NO_REGISTERS;
+    if (holder && (holder->field > 0xffff || holder->get > 0xffff)) return PatchResult::NO_CALLEE;
+    const uint16_t scratch = holder ? static_cast<uint16_t>(p0 - 1) : free_local ? 0 : static_cast<uint16_t>(code->registers_size - 1);
     if (scratch > 15) return PatchResult::NO_REGISTERS;  // const/4 takes 4-bit registers
-    const uint16_t result = free_local ? 0 : p0;
-    const size_t n = free_local ? 11 : 12;
+    const uint16_t result = free_local ? scratch : p0;
+    const size_t n = holder ? 17 : free_local ? 11 : 12;
     if (units < n) return PatchResult::TOO_SMALL;
 
     uint16_t program[CHROMIUM_TRUST_LEAF_MAX_UNITS];
@@ -361,17 +364,28 @@ PatchResult patch_code_item_chromium(CodeItem* code, size_t bytes_available, uin
     program[k++] = static_cast<uint16_t>(add_root_method);
     program[k++] = scratch;
     if (!free_local) program[k++] = unit_11n(OPCODE_CONST_4, static_cast<uint8_t>(scratch), 0);  // sctList = null again
-    program[k++] = unit_11x(OPCODE_INVOKE_STATIC_RANGE, static_cast<uint8_t>(ins));  // inner(p0 .. p_last)
+    if (holder) {
+        program[k++] = unit_11x(OPCODE_SGET_OBJECT, static_cast<uint8_t>(scratch));  // sget-object s, holder
+        program[k++] = static_cast<uint16_t>(holder->field);
+        program[k++] = unit_11x(OPCODE_INVOKE_VIRTUAL_RANGE, 1);  // s.get()
+        program[k++] = static_cast<uint16_t>(holder->get);
+        program[k++] = scratch;
+        program[k++] = unit_11x(OPCODE_MOVE_RESULT_OBJECT, static_cast<uint8_t>(scratch));  // move-result-object s
+        program[k++] = unit_11x(OPCODE_INVOKE_VIRTUAL_RANGE, static_cast<uint8_t>(ins + 1));  // s.inner(p0 .. p_last)
+    } else {
+        program[k++] = unit_11x(OPCODE_INVOKE_STATIC_RANGE, static_cast<uint8_t>(ins));  // inner(p0 .. p_last)
+    }
     program[k++] = static_cast<uint16_t>(inner_method);
-    program[k++] = p0;
+    program[k++] = holder ? scratch : p0;
     program[k++] = unit_11x(OPCODE_MOVE_RESULT_OBJECT, static_cast<uint8_t>(result));  // move-result-object
     program[k++] = unit_11x(OPCODE_RETURN_OBJECT, static_cast<uint8_t>(result));       // return-object
 
-    // const/4 (one or two of them), move-result-object and return-object cannot throw.
+    // const/4 (one or two of them), move-result-object (likewise) and return-object cannot throw.
     SafeSlot safe[4];
     size_t safe_count = 0;
     safe[safe_count++] = {0, 1};
     if (!free_local) safe[safe_count++] = {6, 1};
+    if (holder) safe[safe_count++] = {11, 1};
     safe[safe_count++] = {static_cast<uint16_t>(k - 2), 1};
     safe[safe_count++] = {static_cast<uint16_t>(k - 1), 1};
     // tries[] and the handler list first: relocate_tries fails before it writes anything, and the
@@ -453,6 +467,57 @@ bool same_or_relocated(const char* want, const char* have) {
     return *want == *have;
 }
 
+// Newer Chromium keeps two verifier objects, one for the system's roots and one for the test roots, and
+// asks the second when the first refuses. R8 may fold the static method that does so into its only
+// caller, the method the row names. That body then says where the test verifier is: the last static field
+// it reads of the type whose argument-less method returns the object that verifies.
+bool find_test_verifier(const View& v, const CodeItem* code, size_t bytes_available, const char* signature,
+                        ChromiumHolder* holder, uint32_t* inner) {
+    if (bytes_available < sizeof(CodeItem)) return false;
+    const size_t units = code->insns_size;
+    if (units > (bytes_available - sizeof(CodeItem)) / sizeof(uint16_t)) return false;
+    const uint16_t* insns = insns_of(code);
+    // Calls fn(opcode, index operand) for every instruction that is a virtual call or reads a static field.
+    const auto walk = [&](auto fn) {
+        for (size_t i = 0; i < units;) {
+            const size_t n = insn_units(insns + i, units - i);
+            if (n == 0 || n > units - i) return;
+            const uint8_t op = insns[i] & 0xff;
+            if (n >= 2 && (op == OPCODE_INVOKE_VIRTUAL || op == OPCODE_INVOKE_VIRTUAL_RANGE || op == OPCODE_SGET_OBJECT))
+                fn(op, insns[i + 1]);
+            i += n;
+        }
+    };
+    const MethodId* verify = nullptr;
+    walk([&](uint8_t op, uint16_t idx) {
+        const MethodId* id = op == OPCODE_SGET_OBJECT ? nullptr : v.method_id(idx);
+        if (!id || !v.proto_matches(id->proto_idx, signature)) return;
+        verify = id;
+        *inner = idx;
+    });
+    const char* verifier = verify ? v.type_descriptor(verify->class_idx) : nullptr;
+    if (!verifier) return false;
+    const std::string get_signature = std::string("()") + verifier;
+    const MethodId* get = nullptr;
+    walk([&](uint8_t op, uint16_t idx) {
+        const MethodId* id = op == OPCODE_SGET_OBJECT ? nullptr : v.method_id(idx);
+        if (!id || !v.proto_matches(id->proto_idx, get_signature.c_str())) return;
+        get = id;
+        holder->get = idx;
+    });
+    const auto* fields = v.at<FieldId>(v.hdr->field_ids_off, v.hdr->field_ids_size);
+    if (!get || !fields) return false;
+    int32_t first = -1, last = -1;
+    walk([&](uint8_t op, uint16_t idx) {
+        if (op != OPCODE_SGET_OBJECT || idx >= v.hdr->field_ids_size || fields[idx].type_idx != get->class_idx) return;
+        if (first < 0) first = idx;
+        last = idx;
+    });
+    if (first == last) return false;  // one verifier only: not the pair this looks for
+    holder->field = static_cast<uint32_t>(last);
+    return true;
+}
+
 // Applies the row's replacement to one method. `cls` and `signature` are the ones found in this DEX,
 // which for a relocated copy are not the row's own.
 PatchResult patch_method(const View& v, const EncodedMethod& m, const JavaTarget& target, const char* cls,
@@ -464,7 +529,13 @@ PatchResult patch_method(const View& v, const EncodedMethod& m, const JavaTarget
         case ReplacementKind::CHROMIUM_TRUST_LEAF: {
             const int32_t add_root = v.find_method(cls, "addTestRootCertificate", "([B)V");
             const int32_t inner = v.find_static_method_by_proto(signature, cls);
-            if (add_root < 0 || inner < 0) return PatchResult::NO_CALLEE;
+            if (add_root < 0) return PatchResult::NO_CALLEE;
+            if (inner < 0) {
+                ChromiumHolder holder;
+                uint32_t verify;
+                if (!find_test_verifier(v, code, available, signature, &holder, &verify)) return PatchResult::NO_CALLEE;
+                return patch_code_item_chromium(code, available, static_cast<uint32_t>(add_root), verify, false, &holder);
+            }
             // Only the 5-argument form ends in a nullable blob (sctList) that may serve as scratch.
             const bool droppable = strstr(signature, "[B[B)") != nullptr;
             return patch_code_item_chromium(code, available, static_cast<uint32_t>(add_root),

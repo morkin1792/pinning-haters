@@ -139,7 +139,8 @@ constexpr size_t INTERCEPTOR_PROCEED_UNITS = 11;
 // `return new Result(Status.OK, null)`: 9 code units; type, field and constructor ids filled in at patch time.
 constexpr size_t RETURN_OK_RESULT_UNITS = 9;
 // Chromium verifier: add chain[0] as a test root, then call the inner static verifier. 11 code units
-// with a free local, 12 when the last parameter register doubles as scratch.
-constexpr size_t CHROMIUM_TRUST_LEAF_MAX_UNITS = 12;
+// with a free local, 12 when the last parameter register doubles as scratch, 17 when the inner verifier
+// is an instance that has to be fetched from its holder first.
+constexpr size_t CHROMIUM_TRUST_LEAF_MAX_UNITS = 17;
 
 }  // namespace ph::dex

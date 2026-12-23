@@ -43,11 +43,12 @@ void** find_method(const got::Library& lib, bool (*match)(const char* name, cons
         const uintptr_t start = lib.bias + p.p_vaddr;
         for (uintptr_t a = (start + 7) & ~uintptr_t{7}; a + 24 <= start + p.p_filesz; a += 8) {
             auto* row = reinterpret_cast<uintptr_t*>(a);
-            if (!bytes_left(lib, row[2], PF_X)) continue;
             const char* signature = string_at(lib, row[1]);
             if (!signature || *signature != '(') continue;
             const char* name = string_at(lib, row[0]);
             if (!name || !match(name, signature)) continue;
+            // Code of this library, or what an earlier look put there.
+            if (!bytes_left(lib, row[2], PF_X) && !got::is_hooked(reinterpret_cast<void**>(&row[2]))) continue;
             if (found) return nullptr;
             found = reinterpret_cast<void**>(&row[2]);
         }

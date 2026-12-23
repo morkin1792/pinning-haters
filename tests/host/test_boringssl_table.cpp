@@ -294,10 +294,17 @@ static int locate_in_file(const char* path, Expect expect) {
         printf("%s: addPkp code pointer at 0x%zx -> 0x%zx\n", path, reinterpret_cast<uintptr_t>(pins) - base,
                reinterpret_cast<uintptr_t>(*pins) - base);
         void* const before = *pins;
-        CHECK(http_engine::install(lib) == PatternResult::ABSENT);  // the same library inside an app
-        CHECK(*pins == before);
-        snprintf(lib.path, sizeof(lib.path), "/apex/com.android.tethering/lib64/%s", got::basename_of(path));
-        CHECK(http_engine::install(lib) == PatternResult::APPLIED);
+        const auto inside = [&](const char* folder) {
+            snprintf(lib.path, sizeof(lib.path), "%s/%s", folder, got::basename_of(path));
+        };
+        // One function per place, and neither touches a library of the other's.
+        inside("/data/app/some.app/lib/arm64");
+        CHECK(http_engine::install(lib) == PatternResult::ABSENT && *pins == before);
+        inside("/apex/com.android.tethering/lib64");
+        CHECK(http_engine::install_app_cronet(lib) == PatternResult::ABSENT && *pins == before);
+        CHECK(http_engine::install(lib) == PatternResult::APPLIED && *pins != before);
+        inside("/data/app/some.app/lib/arm64");
+        CHECK(http_engine::install_app_cronet(lib) == PatternResult::APPLIED && *pins != before);
         munmap(region, span);
         munmap(file, st.st_size);
         return 0;
@@ -309,7 +316,9 @@ static int locate_in_file(const char* path, Expect expect) {
                reinterpret_cast<uintptr_t>(peer) - base, reinterpret_cast<uintptr_t>(*peer) - base);
         void* const before = *peer;
         CHECK(conscrypt_chain::install(lib) == PatternResult::APPLIED);
-        CHECK(*peer != before);
+        void* const replaced = *peer;
+        CHECK(replaced != before);
+        CHECK(conscrypt_chain::install(lib) == PatternResult::APPLIED && *peer == replaced);  // a second look
     } else {
         CHECK(conscrypt_chain::install(lib) == PatternResult::ABSENT);
     }

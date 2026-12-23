@@ -45,6 +45,8 @@ void* hook(const char* library, const char* symbol, void* replacement);
 void* hook_in(const Library& lib, const char* symbol, void* replacement);
 // Same contract for an arbitrary pointer slot inside `lib` (RELRO function tables and the like).
 void* hook_slot(const Library& lib, void** slot, void* replacement);
+// Does the slot hold what hook_slot put there? A second look at a library finds its slots like that.
+bool is_hooked(void** slot);
 bool restore(const char* library, const char* symbol);
 
 const char* basename_of(const char* path);

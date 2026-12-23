@@ -74,7 +74,9 @@ struct JavaTarget {
   `addTestRootCertificate(certChain[0])` on the same class and then the one other *static* method in
   the DEX with the same signature (the R8-renamed `X509Util` verifier, found by
   `find_static_method_by_proto`; the signature is the one found in that DEX, so a relocated Cronet
-  finds its own). Scratch is v0 when the method has a free local; on the
+  finds its own). R8 may have folded that verifier into the patched method; the body then calls it on
+  an object, and the patch calls it on the object for Chromium's test roots, the last one the body asks
+  for (17 code units, needs a free local). Otherwise scratch is v0 when the method has a free local; on the
   5-argument form the last parameter (`sctList`, nullable) doubles as scratch when R8 left no locals,
   which is what the real WebView build looks like. Needs `outs_size >= ins_size`. `no_callee` means
   either method is missing, `no_registers` that neither scratch option applies.
@@ -108,8 +110,8 @@ struct JavaTarget {
 `tests/dex_patcher/test_dex_patcher.cpp` runs the **production table** against a d8-built fixture
 (`tests/dex_patcher/fixture/`) and asserts exact counts of patched methods per surface: `okhttp_ok == 6`
 (four OkHttp 3 and later overloads, two of OkHttp 2 in its old package), `hostname_ok == 4`,
-`bouncy_ok == 2` (one overload per BouncyCastle API), `cronet_ok == 4` and `chromium_ok == 2` (each
-class is there twice, once relocated), and the Apache
+`bouncy_ok == 2` (one overload per BouncyCastle API), `cronet_ok == 4` and `chromium_ok == 3` (each
+class is there twice, once relocated, and Chromium's a third time with its verifier folded in), and the Apache
 entries are absent (`absent == 3`). It also checks that looking for a row without writing finds the
 same methods and changes no byte. Adding an entry changes those numbers, so:
 
@@ -214,7 +216,7 @@ anything from a blog post or a Stack Overflow answer with `nm -D` before shippin
 
 ```cpp
 struct RuntimeMarker {
-  const char* library;   // basename; a trailing '*' matches a prefix ("libcronet.*")
+  const char* library;   // basename; "prefix*" and "*part*" work here and in NativeTarget
   SurfaceId   surface;
   Tier        required_tier;
   const char* note;      // one sentence, shown in the coverage line
