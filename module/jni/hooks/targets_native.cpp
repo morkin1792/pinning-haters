@@ -82,6 +82,10 @@ const NativeTarget kNativeTargets[] = {
     {"libssl.so", "SSL_get0_peer_certificates", "libjavacrypto.so", FN(tls::conscrypt_get0_peer_certificates),
      &tls::orig_conscrypt_get0_peer_certificates, GOT_IN_CONSUMER, Tier::MAX, SurfaceId::PEER_CHAIN,
      "conscrypt peer chain → the real server's chain (companion-fetched)"},
+    // WebView hands the app its certificate as bytes, which this import parses. See tls/webview_cert.cpp.
+    {"libcrypto.so", "d2i_X509_bio", "libjavacrypto.so", FN(tls::conscrypt_d2i_x509_bio),
+     &tls::orig_conscrypt_d2i_x509_bio, GOT_IN_CONSUMER, Tier::MAX, SurfaceId::PEER_CHAIN,
+     "WebView.getCertificate() → the real server's certificate", nullptr, nullptr, true},
 
     // ---- B2: app-bundled BoringSSL/OpenSSL with exported symbols. Slot in the CALLING library
     //      (libcurl, grpc, qt, the app's own code), provider text untouched. nullptr consumer =

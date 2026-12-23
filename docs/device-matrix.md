@@ -72,6 +72,7 @@ release, so the module's own releases stay the default download. The APK files a
 | `cronet_pins` | embedded Cronet with its own pins enforced |
 | `http_engine_pins` | the same through Android's own Cronet, `HttpEngine`; SKIP where Android has none (before 14) |
 | `webview` | a WebView page behind a chain the phone does not trust |
+| `webview_certificate` | an app that reads `WebView.getCertificate()` and wants the real server's |
 | `client_cert`, `client_cert_keystore` | mutual TLS with a software key and with a keystore key |
 | `dart_post_handshake`, `dart_bad_cert_callback` | Flutter: pinning written in Dart, both recipes |
 | `unity_system_trust`, `unity_cert_handler` | Unity's `UnityWebRequest`: trust from the system CA folder, and a C# `CertificateHandler` pin |
@@ -107,6 +108,7 @@ named app) settles.
 | `http_engine` (Android 14+) | The pin entry is found in the libraries of the Android 14, 15, 16 and 17 images, and the JNI part passes on a desktop Java VM against stand-ins for both class layouts. Never run on a phone. Check: `http_engine_pins`, on 17 above all, where the system loads the library before the module runs. |
 | Encrypted client hello (Android 17) | The import exists on the Android 17 image and not on 16 and earlier. Never run on a phone. |
 | `real_chain` for OpenSSL linked into the app's library | Passes on the host with OpenSSL 1.1.1 to 4.1. Never run on a phone. Check: `static_openssl_pins`. |
+| `real_chain` for WebView | The import exists on the API 30 to 36 images, and the replacement passes on the host. That Chromium's own check never runs on the main thread was read in its source. Never run on a phone. Check: `webview_certificate`, with `webview` still passing. |
 | TLS written in Java or Kotlin, libcurl's pin | BouncyCastle and Ktor patch correctly in the fixture and in the published libraries, minified Ktor included. No app or test app using them was run on a phone. |
 
 ## Results

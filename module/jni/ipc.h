@@ -109,7 +109,9 @@ constexpr size_t LOG_MAX = 1024;
 // has no reply.
 // MSG_PROXY_CA (trust_proxy_ca) carries no host and no blob; its reply's `length` is 1 when the proxy
 // CA was put in place, 0 otherwise.
-enum : uint16_t { MSG_CHAIN = 1, MSG_CLIENT_CERT = 2, MSG_PROXY_CA = 3 };
+// MSG_INTERCEPTION_CAS (real_chain, for WebView) asks which CAs sign the proxy's certificates; the reply
+// has the form of a chain. In both, the host is a placeholder: every message carries at least one byte.
+enum : uint16_t { MSG_CHAIN = 1, MSG_CLIENT_CERT = 2, MSG_PROXY_CA = 3, MSG_INTERCEPTION_CAS = 4 };
 struct ChainRequest {
     uint32_t id;
     uint16_t host_len;

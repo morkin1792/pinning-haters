@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Real handshakes against real builds of the TLS libraries apps ship. mbedTLS and wolfSSL rows
 # (tls/bundled_tls.cpp): refused without the hooks, accepted with them. OpenSSL (tls/bundled_chain.cpp):
-# the session carries the real chain after the swap. Arguments: install prefixes, e.g. /usr.
+# the session carries the real chain after the swap. WebView (tls/webview_cert.cpp): no handshake, only
+# which parsed certificates are replaced. Arguments: install prefixes, e.g. /usr.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 jni=$here/../../module/jni
@@ -19,8 +20,8 @@ for _ in $(seq 50); do
 done
 ran=0
 for prefix in "$@"; do
-    for lib in mbedtls wolfssl openssl; do
-        [ -f "$prefix/include/$lib/ssl.h" ] || continue
+    for lib in mbedtls wolfssl openssl webview; do
+        [ -f "$prefix/include/${lib/webview/openssl}/ssl.h" ] || continue
         code="$jni/tls/bundled_tls.cpp"
         case $lib in
             mbedtls) libs="-lmbedtls -lmbedx509 -lmbedcrypto" ;;
@@ -28,6 +29,10 @@ for prefix in "$@"; do
             openssl)
                 code="$jni/tls/bundled_chain.cpp $jni/tls/chain_swap.cpp -fsanitize=address,undefined"
                 libs="-lssl -lcrypto"
+                ;;
+            webview)
+                code="$jni/tls/webview_cert.cpp $jni/tls/chain_swap.cpp -fsanitize=address,undefined"
+                libs="-lcrypto"
                 ;;
         esac
         # shellcheck disable=SC2086

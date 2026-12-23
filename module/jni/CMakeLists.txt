@@ -34,6 +34,7 @@ add_library(pinning_haters SHARED
     tls/conscrypt_chain.cpp
     tls/jni_table.cpp
     tls/client_cert.cpp
+    tls/webview_cert.cpp
     companion_chain.cpp
     companion_net.cpp
     companion_relay.cpp

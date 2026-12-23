@@ -64,6 +64,7 @@ EXPECT = {
     "client_cert":           (None, None, None, None),
     "client_cert_keystore":  (None, None, None, None),
     "webview":               (F, P, P, P),
+    "webview_certificate":   (P, P, F, P),
     "dart_post_handshake":   (None, None, F, P),
     "dart_bad_cert_callback": (None, None, P, P),
     "unity_system_trust":    (P, P, P, P),

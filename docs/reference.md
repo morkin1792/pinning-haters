@@ -344,6 +344,15 @@ linked in, but its Java side reads the peer's certificates through one native me
 that method's entry is changed after the library is loaded and before it registers them. The host and
 port are found as for a static BoringSSL.
 
+**A WebView** keeps the server's certificate in Chromium's own code and hands it to the app as bytes.
+`WebView.getCertificate()` and the `SslError` of `onReceivedSslError` both turn those bytes into an object
+with Android's certificate parser, `d2i_X509_bio`, an import of `libjavacrypto.so` that is rewritten. The
+real server's certificate is given back only on the main thread, the one an app may use a WebView from,
+and only for a certificate the proxy's CA issued; Chromium's own check runs on other threads and keeps
+seeing the proxy's. The proxy's CA is found as for `trust_proxy_ca`: through `redirect`, or among the
+certificates installed by the user. If it is only in the system store and there is no `redirect`, nothing
+is changed. The first question about a host waits for the companion on the main thread.
+
 **Connections to a bare address** carry no server name. The host is then the first IPv4 address the
 proxy's certificate lists, which is the address the app dialled or, when the proxy copied the real
 certificate's list, one that the same certificate covers.
@@ -355,7 +364,8 @@ What each stack gets:
 | Java/Kotlin on the platform provider: `HttpsURLConnection`, OkHttp (so Retrofit and React Native), Volley, TrustKit, a hand-written check on `getPeerCertificates()`, the platform `TrustManager` called after the handshake (`X509TrustManagerExtensions`, OkHttp's chain cleaner) | real chain |
 | Flutter (dart:io), other static BoringSSL using the x509 method table | real chain |
 | Conscrypt bundled by the app, or installed by Play services | real chain; tested on a desktop Java VM, not yet seen on a device |
-| WebView, Cronet | not yet: Chromium reads the chain in its own code; the `chromium` patch still makes them connect |
+| WebView: `getCertificate()`, and the certificate in `onReceivedSslError` | the real server's certificate, taken from port 443; not yet seen on a device. Not when the app installed Play services' security provider, whose copy of Conscrypt then does the parsing |
+| Cronet, `HttpEngine` | nothing to do: their API does not show certificates to the app, and their own pins are switched off |
 | OpenSSL/BoringSSL the app ships as shared libraries (`libssl.so` next to libcurl, gRPC or the app's own code): the certificate getters a native pin check calls, `SSL_get_peer_certificate`, `SSL_get1_peer_certificate`, `SSL_get0_peer_certificate`, `SSL_get_peer_cert_chain`, `SSL_get0_verified_chain` | real chain, as X509 objects parsed by the bundled library's own `d2i_X509` |
 | OpenSSL linked into the app's own library, also together with libcurl (whose pinned-key check then sees the real server's key) | real chain, when `static_openssl` reaches the library, which means the build kept its exports; not yet seen on a device. `SSL_get0_verified_chain`, and checks made while the handshake is still running, see the proxy's |
 | BoringSSL linked statically and used through its custom-verify API, mbedTLS, wolfSSL, Go, Rust, Unity, Mono | not yet; the existing overrides still apply where they exist |

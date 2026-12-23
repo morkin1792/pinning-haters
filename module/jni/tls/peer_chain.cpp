@@ -61,8 +61,8 @@ ReplyBuffer* g_reply = nullptr;
 pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t g_wire = PTHREAD_MUTEX_INITIALIZER;
 
-// "host:port" → the real chain, or nullptr when the companion had none. Never freed: every TLS
-// stack borrows these bytes exactly as it borrows a session's own chain.
+// "host:port" → the real chain, or nullptr when the companion had none; "-:0" → the proxy's CAs. Never
+// freed: every TLS stack borrows these bytes exactly as it borrows a session's own chain.
 std::map<std::string, const RealChain*>* g_cache = nullptr;
 // The same chain as conscrypt's STACK_OF(CRYPTO_BUFFER), built on first use with its own functions.
 std::map<const RealChain*, const void*>* g_conscrypt_stacks = nullptr;
@@ -163,10 +163,10 @@ const void* conscrypt_stack(const RealChain* chain) {
 // Called with g_wire held. One request in flight at a time. The companion answers in order, so a
 // late reply to a request that timed out lands before the next one's and is told apart by id.
 // ponytail: the wait polls every 2 ms; it happens once per host and process, so no futex.
-const RealChain* fetch(const std::string& host, uint16_t port) {
+const RealChain* fetch(uint16_t kind, const std::string& host, uint16_t port) {
     if (g_request_fd < 0) return nullptr;
     const ipc::ChainRequest rq{g_next_id++, static_cast<uint16_t>(host.size()), port,
-                               reinterpret_cast<uint64_t>(g_reply), ipc::MSG_CHAIN, 0, 0};
+                               reinterpret_cast<uint64_t>(g_reply), kind, 0, 0};
     if (!send_request(rq, host)) {
         PH_LOGW("[peer_chain] companion channel is gone; real_chain is off for this process");
         close_channel();
@@ -182,7 +182,8 @@ const RealChain* fetch(const std::string& host, uint16_t port) {
     const uint32_t length = g_reply->hdr.length;
     if (length > ipc::CHAIN_MAX) return nullptr;
     const RealChain* chain = parse_chain(g_reply->body, length);
-    if (chain) PH_LOGI("[peer_chain] %s:%u: real chain, %zu certificates", host.c_str(), port, chain->ders.size());
+    if (kind == ipc::MSG_INTERCEPTION_CAS) PH_LOGD("[peer_chain] %zu proxy CAs known", chain ? chain->ders.size() : size_t{0});
+    else if (chain) PH_LOGI("[peer_chain] %s:%u: real chain, %zu certificates", host.c_str(), port, chain->ders.size());
     else PH_LOGW("[peer_chain] %s:%u: the companion found no chain; the proxy's stays visible", host.c_str(), port);
     return chain;
 }
@@ -190,6 +191,34 @@ const RealChain* fetch(const std::string& host, uint16_t port) {
 // Engine sockets (the default since Android 10) run BoringSSL over memory BIOs and have no fd;
 // for those the port is assumed to be 443.
 uint16_t peer_port(const void* ssl) { return peer_port_of_fd(g_p.get_fd ? g_p.get_fd(ssl) : -1); }
+
+// One question to the companion, asked once per process.
+const RealChain* ask(uint16_t kind, const char* host, uint16_t port) {
+    if (!g_cache || !host || !*host || strlen(host) > ipc::CHAIN_HOST_MAX) return nullptr;
+    std::string key(host);
+    key += ':';
+    key += std::to_string(port);
+    pthread_mutex_lock(&g_lock);
+    auto it = g_cache->find(key);
+    const bool cached = it != g_cache->end();
+    const RealChain* real = cached ? it->second : nullptr;
+    pthread_mutex_unlock(&g_lock);
+    if (cached) return real;
+    pthread_mutex_lock(&g_wire);
+    pthread_mutex_lock(&g_lock);  // another thread may have fetched it while this one queued
+    it = g_cache->find(key);
+    const bool now_cached = it != g_cache->end();
+    if (now_cached) real = it->second;
+    pthread_mutex_unlock(&g_lock);
+    if (!now_cached) {
+        real = fetch(kind, host, port);
+        pthread_mutex_lock(&g_lock);
+        (*g_cache)[key] = real;
+        pthread_mutex_unlock(&g_lock);
+    }
+    pthread_mutex_unlock(&g_wire);
+    return real;
+}
 
 }  // namespace
 
@@ -251,32 +280,9 @@ void real_chain_init(int request_fd, bool real_chain) {
     openssl_table::set_connected_hook(&static_openssl_connected);
 }
 
-const RealChain* real_chain_for(const char* host, uint16_t port) {
-    if (!g_cache || !host || !*host || strlen(host) > ipc::CHAIN_HOST_MAX) return nullptr;
-    std::string key(host);
-    key += ':';
-    key += std::to_string(port);
-    pthread_mutex_lock(&g_lock);
-    auto it = g_cache->find(key);
-    const bool cached = it != g_cache->end();
-    const RealChain* real = cached ? it->second : nullptr;
-    pthread_mutex_unlock(&g_lock);
-    if (cached) return real;
-    pthread_mutex_lock(&g_wire);
-    pthread_mutex_lock(&g_lock);  // another thread may have fetched it while this one queued
-    it = g_cache->find(key);
-    const bool now_cached = it != g_cache->end();
-    if (now_cached) real = it->second;
-    pthread_mutex_unlock(&g_lock);
-    if (!now_cached) {
-        real = fetch(host, port);
-        pthread_mutex_lock(&g_lock);
-        (*g_cache)[key] = real;
-        pthread_mutex_unlock(&g_lock);
-    }
-    pthread_mutex_unlock(&g_wire);
-    return real;
-}
+const RealChain* real_chain_for(const char* host, uint16_t port) { return ask(ipc::MSG_CHAIN, host, port); }
+
+const RealChain* interception_cas() { return ask(ipc::MSG_INTERCEPTION_CAS, "-", 0); }
 
 const void* conscrypt_get0_peer_certificates(const void* ssl) {
     auto orig = reinterpret_cast<const void* (*)(const void*)>(orig_conscrypt_get0_peer_certificates);

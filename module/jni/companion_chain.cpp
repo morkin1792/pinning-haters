@@ -546,8 +546,12 @@ void* serve_thread(void* arg) {
             save_client_cert(ch.package, host, blob);
             continue;
         }
-        if (rq.kind != ipc::MSG_CHAIN || !(ch.flags & FLAG_REAL_CHAIN) || rq.blob_len || !rq.reply_addr) break;
-        std::vector<uint8_t> chain = net::valid_host(host) && rq.port ? chain_for(host, rq.port, ch.proxy) : std::vector<uint8_t>{};
+        if ((rq.kind != ipc::MSG_CHAIN && rq.kind != ipc::MSG_INTERCEPTION_CAS) || !(ch.flags & FLAG_REAL_CHAIN) ||
+            rq.blob_len || !rq.reply_addr)
+            break;
+        std::vector<uint8_t> chain;
+        if (rq.kind == ipc::MSG_INTERCEPTION_CAS) chain = interception_cas(ch.uid, ch.redirect);
+        else if (net::valid_host(host) && rq.port) chain = chain_for(host, rq.port, ch.proxy);
         if (!still_the_app(ch.pid, ch.uid)) break;
         // length and body, then the id the app is polling for.
         std::vector<uint8_t> msg(sizeof(uint32_t) + chain.size());

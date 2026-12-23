@@ -53,12 +53,16 @@ public final class MainActivity extends Activity {
                 }
                 runOnUiThread(() -> {
                     out.setText(sb.toString());
-                    // WebView must live on the UI thread; its verdict is appended when the page settles.
-                    WebViewCheck.run(MainActivity.this, line -> {
-                        Log.i(TAG, line);
-                        out.append(line + "\n\n");
-                        run.setEnabled(true);
-                        saveVerdicts(sb + line + "\n");
+                    // WebView must live on the UI thread; its verdicts are appended when the pages settle.
+                    WebViewCheck.runCertificate(MainActivity.this, certificate -> {
+                        Log.i(TAG, certificate);
+                        out.append(certificate + "\n\n");
+                        WebViewCheck.run(MainActivity.this, line -> {  // last: tools/device_matrix.py waits for it
+                            Log.i(TAG, line);
+                            out.append(line + "\n\n");
+                            run.setEnabled(true);
+                            saveVerdicts(sb + certificate + "\n\n" + line + "\n");
+                        });
                     });
                 });
             }).start();

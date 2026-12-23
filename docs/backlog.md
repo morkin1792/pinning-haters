@@ -108,16 +108,13 @@ reach it. If they do not, the table swap of `tls/http_engine.cpp` works on any C
 Three other models were asked what the design misses. What survived checking against the code and
 the device, beyond what is already covered or listed above:
 
-- **TLS written in Java**: BouncyCastle and Ktor's CIO engine are done (`bundled_tls`). Left: a
-  BouncyCastle whose names were minified, and OpenJSSE.
+- **TLS written in Java**: BouncyCastle and Ktor's CIO engine are done (`bundled_tls`). Not taken: a
+  BouncyCastle whose names were minified, because the check sits in a method with no string to find it
+  by, and apps usually keep the names (the provider loads its classes by name); OpenJSSE, a library for
+  desktop Java 8. Neither was in the apps examined, where `org.openjsse` is only a name OkHttp looks for.
 - **Encrypted Client Hello**: dropped for Android's own TLS (Android 17). Chromium's stacks retry
   without it, by their source. Left: a TLS stack the app ships that insists on it; none seen yet.
 - Not taken, by the one-vendor rule or because they are not certificate checks: one company's own
   TLS verifier or network stack, messaging protocols with pinned server keys instead of
   certificates (MMTLS, MTProto, Noise; entry 1 is the generic answer for those), channel binding and
   hardware-bound client keys.
-
-## 5. Smaller items
-
-- Real chain for WebView and Cronet (today they connect, and code that inspects the certificate
-  still sees the proxy's).

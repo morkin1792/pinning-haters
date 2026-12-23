@@ -316,8 +316,8 @@ void report_native(const NativeTarget& t, int hooked, bool present, const char* 
     }
     if (!present) return;
     // The bundled-TLS getter rows only say "a libssl.so is here"; with real_chain off the conscrypt
-    // row already names the switch, and five more lines per bundled library would bury it.
-    if (t.surface == SurfaceId::PEER_CHAIN && !t.consumer_library && native_target_blocked(t)) return;
+    // row already names the switch, and more lines for the same switch would bury it.
+    if (t.surface == SurfaceId::PEER_CHAIN && (!t.consumer_library || t.optional_edge) && native_target_blocked(t)) return;
     if (t.surface == SurfaceId::CLIENT_CERT && native_target_blocked(t)) return;  // off and not logging: say nothing
     if (const char* why = native_target_blocked(t))
         log::coverage(t.surface, "present=yes reachable=no reason=%s required_tier=%s current_tier=%s target=%s", why,
@@ -389,6 +389,20 @@ void evaluate(const got::Library* libs, size_t count, bool seen[SURFACES], const
 
 Tier current_tier() { return g_decision.tier; }
 uint8_t decision_flags() { return g_decision.flags; }
+
+bool library_loaded(const char* names) {
+    struct Search {
+        const char* names;
+        bool found;
+    } search{names, false};
+    got::for_each_library(
+        [](const got::Library& lib, void* ctx) {
+            auto* s = static_cast<Search*>(ctx);
+            return s->found = name_in_list(s->names, got::basename_of(lib.path));
+        },
+        &search);
+    return search.found;
+}
 
 const char* java_target_blocked(const JavaTarget& t) {
     if (t.min_tier > g_decision.tier) return "tier";

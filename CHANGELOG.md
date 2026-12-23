@@ -13,6 +13,9 @@ All notable changes to pinning-haters are recorded here. The format follows
 - `real_chain` covers OpenSSL linked into the app's own library, so a pin check in the same library
   (libcurl's, or the app's own) sees the real server's certificates. Tested with TLS handshakes on the
   host (1.1.1 to 4.1); not yet seen on a device. New test app check: `static_openssl_pins`.
+- `real_chain` covers a WebView: `WebView.getCertificate()` and the certificate in `onReceivedSslError`
+  are the real server's. Tested on the host; not yet seen on a device. New test app check:
+  `webview_certificate`.
 - `real_chain` covers a Conscrypt the app bundles or Play services installs. Tested with TLS handshakes
   on a desktop Java VM (2.5.2 and 2.10.0) and on the Android libraries of 2.5.2 to 2.10.0; not yet seen
   on a device.

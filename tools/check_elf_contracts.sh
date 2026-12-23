@@ -57,6 +57,17 @@ for api in "${apis[@]}"; do
     else
         echo "   FAIL real_chain: libjavacrypto.so lacks JUMP_SLOTs for:$missing"; ok=0
     fi
+    # real_chain for WebView: the parser CertificateFactory ends in, and what its replacement calls (read
+    # from libcrypto's exports; imported here means exported there).
+    missing=""
+    for sym in d2i_X509_bio d2i_X509 i2d_X509 X509_free X509_check_issued; do
+        imports "$dir/libjavacrypto.so" "$sym" || missing="$missing $sym"
+    done
+    if [ -z "$missing" ]; then
+        echo "   PASS real_chain, WebView: libjavacrypto.so imports d2i_X509_bio and libcrypto has the helpers"
+    else
+        echo "   FAIL real_chain, WebView: libjavacrypto.so lacks JUMP_SLOTs for:$missing"; ok=0
+    fi
     # Informational: conscrypt's encrypted client hello, new in Android 17.
     if imports "$dir/libjavacrypto.so" SSL_set1_ech_config_list; then
         echo "   info encrypted client hello: imported, the module drops its config"

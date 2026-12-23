@@ -1349,10 +1349,8 @@ leaf itself and the verify member no longer has anything to override. Also verif
 `CertificatePinner` with real pins passes with `surfaces.java_dex: false` (`okhttp_real_pins`), so a
 minified OkHttp whose class names are gone is covered by the real chain alone.
 
-Not covered, and why it is not a quick row: WebView/Cronet (Chromium has its own session and Java
-verifier), app-bundled OpenSSL/BoringSSL getters (needs the provider's `d2i_X509` and a fixture
-that links a shared libssl), static OpenSSL (the handshake parses the chain inline; no table member
-to wrap).
+Shared OpenSSL/BoringSSL getters, a static OpenSSL and WebView were left out here and came later; see
+their own entries below.
 
 A trap for the test app: OkHttp runs the platform `TrustManager` a second time after the handshake
 (its chain cleaner). The app's deliberately wrong NSC pin-set makes that call fail on `testHost`,
@@ -1443,6 +1441,22 @@ method is, `tls/jni_table.cpp`. Decisions:
   that name and other libraries mention it.
 - **One replacement function per copy**, four in all: the native method receives nothing that tells which
   library it belongs to, and two copies in one process are normal (the app's and an SDK's).
+
+### `real_chain` for WebView: the parser, told apart by thread (2026-12-23)
+
+Chromium hands the certificate to the app as bytes, and both ways an app can read it
+(`WebView.getCertificate()`, `SslError`) end in `CertificateFactory`, so in `d2i_X509_bio`, an import of
+`libjavacrypto.so`. One GOT row covers both. Decisions:
+
+- **Chromium's verifier must keep seeing the proxy's certificate.** It parses the served chain with the same
+  function. Shown the real one, it would verify it as a public certificate and then apply the rules for
+  those (certificate transparency, built-in pins) to the proxy's. Its source runs verification on worker
+  threads and the WebView API is main thread only, so the replacement acts on the main thread only.
+- **Only a certificate the proxy's CA issued is replaced** (`MSG_INTERCEPTION_CAS`: the companion's list
+  that `trust_proxy_ca` already uses). The parser is general: apps read their own certificates with it.
+- **No prefetch.** Fetching while Chromium verifies would hide the wait on the main thread, but a page has
+  many hosts and the fetches are serialized, so every page would load slower for a rarely read value.
+- Cronet and HttpEngine need nothing: no API of theirs returns the server's certificate.
 
 ### mbedTLS and wolfSSL: hook the call that starts a connection (2026-12-22)
 

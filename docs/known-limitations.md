@@ -133,9 +133,10 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   so a build that minified those names is not found (Ktor is, by its error message). For both, the
   app's own check does not run, unlike with Android's TLS; code that waits for its own check to have
   been called would notice. `real_chain` does not apply. Other Java TLS stacks are not covered.
-- **App-specific post-handshake checks.** Code that calls `getPeerCertificates()` and compares
-  digests, `WebViewClient.onReceivedSslError` overrides, Certificate Transparency interceptors: these
-  are per-app Java targets, not a default list. `docs/adding-hooks.md` describes how to add one.
+- **App-specific post-handshake checks.** Code that calls `getPeerCertificates()` or
+  `WebView.getCertificate()` and compares digests passes with `real_chain`, which is on by default. Without
+  it, or when the companion cannot reach the server, such a check is a per-app Java target, not a default
+  list. `docs/adding-hooks.md` describes how to add one.
   The signature in the proxy is a completed handshake followed by a client-side close.
 - **Bootclasspath classes** cannot be patched: they are AOT-compiled into the boot image before the
   module exists. Everything that matters on the bootclasspath is reached through the conscrypt wrap

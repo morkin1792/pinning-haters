@@ -51,6 +51,11 @@ bool channel_upload(uint16_t kind, const char* host, const uint8_t* blob, size_t
 // none. The first call per host waits for the companion's fetch; the result lives for the process.
 struct RealChain;
 const RealChain* real_chain_for(const char* host, uint16_t port);
+// The CAs that sign the proxy's certificates (its own, or the phone's user CAs), in the same form.
+const RealChain* interception_cas();
+// real_chain for WebView (tls/webview_cert.cpp): the certificate the app reads from it.
+extern void* orig_conscrypt_d2i_x509_bio;
+void* conscrypt_d2i_x509_bio(void* bio, void** out);
 // real_chain for statically linked BoringSSL: replaces SSL_X509_METHOD::session_cache_objects
 // (tls/static_chain.cpp). Installed by the boringssl_table backend next to its verify slot.
 bool static_session_cache_objects(void* session);
