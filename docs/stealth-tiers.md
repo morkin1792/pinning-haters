@@ -62,7 +62,7 @@ Flutter engines, WebRTC, OpenTok, Brella, plus an OpenSSL build that must *not* 
 ELF contract check covers the system edges. The ladder reports `libflutter.so` as `flutter` and any
 other library as `static_boringssl`.
 
-Statically linked OpenSSL (1.1.1 and 3.x) is a `max` surface by the same reasoning
+Statically linked OpenSSL (1.1.1, 3.x and 4.x) is a `max` surface by the same reasoning
 (`static_openssl`). OpenSSL has no x509 method table and its chain check is a direct call, but
 every handshake runs through the client `SSL_METHOD`, a const struct of function pointers in
 `.data.rel.ro` that `TLS_client_method()` returns. The module decodes that function's ADRP+ADD to

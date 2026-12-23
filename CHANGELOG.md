@@ -7,6 +7,8 @@ All notable changes to pinning-haters are recorded here. The format follows
 
 ### Added
 
+- `static_openssl` covers OpenSSL 4.x. Tested on the host with builds of 4.0.4 and 4.1.1; not yet seen
+  on a device.
 - Unity's `UnityWebRequest` accepts the proxy without the CA mount: its trust check goes through a
   function table inside `libunity.so`, which is found by its shape at the first connection. The layout
   was read in Unity 2021.3 to 6000.7; not yet seen on a device.

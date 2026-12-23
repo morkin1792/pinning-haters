@@ -110,8 +110,15 @@ void library_range(const got::Library& lib, uintptr_t* start, uintptr_t* end) {
 bool is_openssl(const got::Library& lib) {
     // BoringSSL's OPENSSL_VERSION_TEXT is "OpenSSL 1.1.1 (compatible; BoringSSL)": not ours, and it
     // already has its own backend.
-    return (got::segments_contain(lib, "OpenSSL 1.") || got::segments_contain(lib, "OpenSSL 3.")) &&
+    return (got::segments_contain(lib, "OpenSSL 1.") || got::segments_contain(lib, "OpenSSL 3.") ||
+            got::segments_contain(lib, "OpenSSL 4.")) &&
            !got::segments_contain(lib, "compatible; BoringSSL");
+}
+
+bool is_openssl_shared_part(const got::Library& lib) {
+    // OpenSSL's libssl imports this name and its libcrypto exports it. BoringSSL spells it
+    // OPENSSL_lh_new.
+    return got::segments_contain(lib, "OPENSSL_LH_new");
 }
 
 namespace {
@@ -186,6 +193,9 @@ PatternResult install(const got::Library& lib) {
     void** slots[2] = {};
     const size_t n = locate_connect_slots(lib, &has_openssl, &ex, slots);
     if (!n) {
+        // OpenSSL's shared libcrypto.so carries the version text too, and no TLS. The key-log label is in
+        // every libssl since 1.1.1 and in no libcrypto.
+        if (has_openssl && !got::segments_contain(lib, "CLIENT_RANDOM")) return PatternResult::ABSENT;
         if (has_openssl)
             PH_LOGD("[openssl_table] %s is an OpenSSL without the exports or tables the swap needs (TLS_client_method=%d SSL_set_verify=%d)",
                     lib.path, ex.tls_client_method != 0, ex.set_verify != 0);

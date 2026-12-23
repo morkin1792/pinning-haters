@@ -248,7 +248,13 @@ PatternResult install(const got::Library& lib) {
     if (openssl_table::is_openssl(lib)) return PatternResult::ABSENT;
     bool has_strings = false;
     void** slot = locate_session_verify_slot(lib, &has_strings);
-    if (!slot) return has_strings ? PatternResult::FAILED : PatternResult::ABSENT;
+    if (!slot) {
+        // A miss is only worth a line where TLS lives. libcrypto.so has the two strings as well (they
+        // name certificate purposes) but not the key-log label, and a shared OpenSSL is not ours.
+        const bool has_tls = has_strings && got::segments_contain(lib, "CLIENT_RANDOM") &&
+                             !openssl_table::is_openssl_shared_part(lib);
+        return has_tls ? PatternResult::FAILED : PatternResult::ABSENT;
+    }
     if (g_hooked_count >= MAX_HOOKED) {
         PH_LOGW("[boringssl_table] more than %zu static BoringSSL libraries; %s left alone", MAX_HOOKED, lib.path);
         return PatternResult::FAILED;

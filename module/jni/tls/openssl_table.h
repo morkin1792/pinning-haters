@@ -13,7 +13,7 @@
 #include "../got/got_hook.h"
 #include "../hooks/targets.h"
 
-// Statically linked OpenSSL (1.1.1 and 3.x) in an app-private library, reached without touching a
+// Statically linked OpenSSL (1.1.1, 3.x and 4.x) in an app-private library, reached without touching a
 // byte of code. OpenSSL's chain check is a direct call inside libssl (`ssl_verify_cert_chain` →
 // `X509_verify_cert`), so no GOT slot and no x509 method table exist. What does exist is the
 // `SSL_METHOD` the handshake runs through: a const struct of function pointers in `.data.rel.ro`
@@ -29,9 +29,13 @@
 // hides them is reported, not guessed at. BoringSSL is told apart by its version string.
 namespace ph::openssl_table {
 
-// Version text says "OpenSSL 1.x"/"OpenSSL 3.x" and not BoringSSL's "(compatible; BoringSSL)".
+// Version text says "OpenSSL 1.x", "3.x" or "4.x" and not BoringSSL's "(compatible; BoringSSL)".
 // Also what tells the BoringSSL backend to leave the library to this one.
 bool is_openssl(const got::Library& lib);
+
+// OpenSSL's libssl.so or libcrypto.so, shipped as shared libraries. libssl.so has no version text, so
+// is_openssl() misses it. The import hooks in targets_native.cpp cover these, not the table backends.
+bool is_openssl_shared_part(const got::Library& lib);
 
 struct Exports {
     uintptr_t tls_client_method = 0;

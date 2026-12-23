@@ -125,7 +125,5 @@ the device, beyond what is already covered or listed above:
   still sees the proxy's).
 - Real chain for a Conscrypt the app bundles.
 - Verification overrides for mbedTLS and wolfSSL where the app links them as shared libraries.
-- `static_boringssl` and `static_openssl` print `pattern_not_found` for an OpenSSL shipped as shared
-  libraries, which the import hooks already cover. Noise in the log, not a gap.
 - A check for KernelSU's per-app "unmount modules" setting, next to the APatch and Magisk lists the
   WebUI already reads.

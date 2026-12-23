@@ -54,6 +54,10 @@ What runs, in order:
    Libraries after `--http-engine` must yield the pin method's entry of `tls/http_engine.cpp`. The
    runner passes `tools/reference-libs/httpengine/*.so` (gitignored): the Cronet inside the Tethering
    module of the Android 14, 15, 16 and 17 images.
+   Libraries after `--shared` must be left alone by both table backends, with no `pattern_not_found`:
+   OpenSSL's own `libssl.so` and `libcrypto.so`, and BoringSSL's `libcrypto.so`. The runner passes
+   `tools/reference-libs/openssl-shared/*.so` (gitignored).
+   The OpenSSL locator was run on builds of 3.0.16, 3.4.1, 3.5.10, 4.0.4 and 4.1.1 on 2026-12-22.
 6. `test_self_remap`: the test binary re-maps its own mappings with `hide/self_remap.cpp`, then
    checks that `/proc/self/maps` no longer names the file while code, `.rodata`, `.data` and `.bss`
    all survived. Same code path the module runs in an app after hooking.

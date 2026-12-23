@@ -111,7 +111,8 @@ static int http_engine_table() {
     return 0;
 }
 
-enum class Expect { BORINGSSL, OPENSSL, HTTP_ENGINE };
+// SHARED: OpenSSL's own libssl.so and libcrypto.so, or BoringSSL's libcrypto.so. No backend here may claim one.
+enum class Expect { BORINGSSL, OPENSSL, HTTP_ENGINE, SHARED };
 
 // Loads an ELF file the way the dynamic linker would lay it out, enough for read-only scanning.
 static int locate_in_file(const char* path, Expect expect) {
@@ -242,6 +243,14 @@ static int locate_in_file(const char* path, Expect expect) {
         CHECK(*pins == before);
         snprintf(lib.path, sizeof(lib.path), "/apex/com.android.tethering/lib64/%s", got::basename_of(path));
         CHECK(http_engine::install(lib) == PatternResult::APPLIED);
+        munmap(region, span);
+        munmap(file, st.st_size);
+        return 0;
+    }
+    if (expect == Expect::SHARED) {
+        CHECK(boringssl_table::install(lib) == PatternResult::ABSENT);
+        CHECK(openssl_table::install(lib) == PatternResult::ABSENT);
+        printf("%s: left to the import hooks\n", path);
         munmap(region, span);
         munmap(file, st.st_size);
         return 0;
@@ -385,6 +394,10 @@ int main(int argc, char** argv) {
         }
         if (strcmp(argv[i], "--http-engine") == 0) {
             expect = Expect::HTTP_ENGINE;
+            continue;
+        }
+        if (strcmp(argv[i], "--shared") == 0) {
+            expect = Expect::SHARED;
             continue;
         }
         libraries++;
