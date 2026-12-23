@@ -59,6 +59,10 @@ EXPECT = {
     "static_openssl":        (F, P, P, P),
     "static_openssl_pins":   (None, None, F, P),
     "dynamic_openssl":       (None, None, F, P),
+    "bundled_conscrypt":     (F, P, P, P),
+    "bundled_conscrypt_pins": (F, P, F, P),
+    # Trusts only the public roots in its own library; the proxy's CA gets there with real_chain.
+    "rust_roots":            (P, P, F, P),
     "cronet_pins":           (F, P, P, P),
     "http_engine_pins":      (F, P, P, P),  # SKIP where Android has no HttpEngine
     "client_cert":           (None, None, None, None),

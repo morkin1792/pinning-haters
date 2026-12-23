@@ -9,7 +9,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** One button runs the four checks on a background thread and prints their verdicts. */
+/** One button runs the checks on a background thread and prints their verdicts. */
 public final class MainActivity extends Activity {
     private static final String TAG = "pinning-haters-test";
 
@@ -45,6 +45,7 @@ public final class MainActivity extends Activity {
                 for (String line : new String[] {Checks.customTrustManager(), Checks.nscPins(), Checks.okhttpPinner(),
                                                  Checks.okhttpRealPins(), Checks.untrustedChain(), Checks.postHandshakeDigest(),
                                                  StaticOpenSslCheck.run(), StaticOpenSslCheck.runPins(), DynamicOpenSslCheck.run(),
+                                                 BundledConscryptCheck.run(), BundledConscryptCheck.runPins(), RustCheck.run(),
                                                  CronetCheck.run(getApplicationContext()),
                                                  HttpEngineCheck.run(getApplicationContext()),
                                                  ClientCertCheck.run(getApplicationContext()), ClientCertCheck.runKeystore()}) {

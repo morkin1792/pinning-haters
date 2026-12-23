@@ -17,9 +17,10 @@ fetch com/squareup/okhttp3/okhttp/4.12.0/okhttp-4.12.0.jar okhttp-4.12.0.jar
 fetch com/squareup/okio/okio-jvm/3.6.0/okio-jvm-3.6.0.jar okio-jvm-3.6.0.jar
 fetch org/jetbrains/kotlin/kotlin-stdlib/1.8.21/kotlin-stdlib-1.8.21.jar kotlin-stdlib-1.8.21.jar
 fetch com/google/protobuf/protobuf-javalite/3.22.3/protobuf-javalite-3.22.3.jar protobuf-javalite-3.22.3.jar
+fetch org/conscrypt/conscrypt-android/2.5.2/conscrypt-android-2.5.2.aar conscrypt-android-2.5.2.aar
 
-# Embedded Cronet for the cronet_pins check: AARs from Google's Maven, unpacked to plain jars plus
-# libcronet. androidx.core is there for the one class Cronet's Java side needs at run time.
+# Embedded Cronet for the cronet_pins check: AARs from Google's Maven, unpacked, with Conscrypt's, to
+# plain jars plus their libraries in aar-jni. androidx.core is there for the one class Cronet's Java side needs at run time.
 google=https://dl.google.com/dl/android/maven2
 cronet=119.6045.31
 aar() { [ -s "$out/$2" ] || curl -fsSL --retry 3 -o "$out/$2" "$google/$1"; }
@@ -31,15 +32,15 @@ python3 - "$out" <<'UNPACK'
 import os, sys, zipfile
 out = sys.argv[1]
 for name in sorted(os.listdir(out)):
-    if not name.endswith(".aar") or not name.startswith(("cronet-", "androidx-core-")):
+    if not name.endswith(".aar") or not name.startswith(("cronet-", "androidx-core-", "conscrypt-android-")):
         continue
     with zipfile.ZipFile(os.path.join(out, name)) as aar:
         with open(os.path.join(out, name[:-4] + ".jar"), "wb") as jar:
             jar.write(aar.read("classes.jar"))
         for entry in aar.namelist():
             if entry.startswith("jni/arm64-v8a/") and entry.endswith(".so"):
-                os.makedirs(os.path.join(out, "cronet-jni/arm64-v8a"), exist_ok=True)
-                with open(os.path.join(out, "cronet-jni/arm64-v8a", os.path.basename(entry)), "wb") as so:
+                os.makedirs(os.path.join(out, "aar-jni/arm64-v8a"), exist_ok=True)
+                with open(os.path.join(out, "aar-jni/arm64-v8a", os.path.basename(entry)), "wb") as so:
                     so.write(aar.read(entry))
 UNPACK
 

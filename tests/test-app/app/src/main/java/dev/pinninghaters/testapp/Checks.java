@@ -29,6 +29,8 @@ final class Checks {
     private Checks() {}
 
     private static final String URL = "https://" + BuildConfig.TEST_HOST + "/";
+    /** A public server whose root no phone trusts. */
+    static final String UNTRUSTED_HOST = "untrusted-root.testserver.host";
     private static final String BOGUS_PIN = "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
     /** Rejects every chain, and records that it was asked. */
@@ -114,10 +116,10 @@ final class Checks {
     /** The interception scenario without a proxy: a chain platform trust rejects. */
     static String untrustedChain() {
         try {
-            HttpsURLConnection c = (HttpsURLConnection) new URL("https://untrusted-root.badssl.com/").openConnection();
+            HttpsURLConnection c = (HttpsURLConnection) new URL("https://" + UNTRUSTED_HOST + "/").openConnection();
             int code = c.getResponseCode();
             c.disconnect();
-            return "untrusted_chain PASS: HTTP " + code + " from untrusted-root.badssl.com (platform trust overridden)";
+            return "untrusted_chain PASS: HTTP " + code + " from " + UNTRUSTED_HOST + " (platform trust overridden)";
         } catch (Exception e) {
             return "untrusted_chain FAIL: " + e;
         }

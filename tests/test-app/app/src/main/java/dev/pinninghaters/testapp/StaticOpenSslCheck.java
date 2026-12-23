@@ -32,7 +32,7 @@ final class StaticOpenSslCheck {
             return "static_openssl SKIP: libtestossl.so not bundled (build with OPENSSL_DIR set)";
         }
         try {
-            String r = connect("untrusted-root.badssl.com");
+            String r = connect(Checks.UNTRUSTED_HOST);
             final boolean client = r.contains("client: handshake ok") && !r.contains("client: handshake failed");
             final boolean generic = r.contains("generic: handshake ok") && !r.contains("generic: handshake failed");
             if (client && generic && r.split("verify_result=0 ", -1).length == 3) {

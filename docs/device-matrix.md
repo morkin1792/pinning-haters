@@ -69,6 +69,8 @@ release, so the module's own releases stay the default download. The APK files a
 | `okhttp_pinner`, `okhttp_real_pins` | OkHttp's pinner (Retrofit, React Native); the second with the server's real pins |
 | `post_handshake_digest` | pinning written by hand in Java after the connection is up |
 | `static_openssl`, `static_openssl_pins`, `dynamic_openssl` | native code over OpenSSL: built into the app's library, without and with keys pinned by hand, or shipped as shared libraries and pinned by hand |
+| `bundled_conscrypt`, `bundled_conscrypt_pins` | Java/Kotlin over a Conscrypt the app brings itself, without and with keys pinned by hand |
+| `rust_roots` | Rust (rustls) that trusts only the public root list compiled into its library |
 | `cronet_pins` | embedded Cronet with its own pins enforced |
 | `http_engine_pins` | the same through Android's own Cronet, `HttpEngine`; SKIP where Android has none (before 14) |
 | `webview` | a WebView page behind a chain the phone does not trust |

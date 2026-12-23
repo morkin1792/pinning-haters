@@ -21,12 +21,18 @@ const RealChain* interception_cas() { return g_cas; }
 
 int main(int argc, char** argv) {
     CHECK(argc >= 4, "arguments");
-    const auto port = static_cast<uint16_t>(atoi(argv[1]));
+    const std::string address = std::string("127.0.0.1:") + argv[1];
     void* const handle = dlopen(argv[2], RTLD_NOW);
     CHECK(handle, "%s", dlerror());
-    const auto client = reinterpret_cast<int (*)(int, uint16_t)>(dlsym(handle, "rust_client"));
+    const auto client = reinterpret_cast<const char* (*)(int, const char*, const char*)>(dlsym(handle, "rust_client"));
     CHECK(client, "rust_client");
-    for (int form = 0; form < 3; form++) CHECK(client(form, port) == 1, "form %d: accepted before the swap", form);
+    const auto check = [&](bool accepted, const char* when) {
+        for (int form = 0; form < 3; form++) {
+            const char* why = client(form, address.c_str(), "wanted.test");
+            CHECK(accepted ? !why : why && strstr(why, "UnknownIssuer"), "form %d, %s: %s", form, when, why ? why : "accepted");
+        }
+    };
+    check(false, "before the swap");
 
     for (int i = 4; i < argc; i++) {
         if (!g_cas) g_cas = new ph::tls::RealChain;
@@ -46,7 +52,6 @@ int main(int argc, char** argv) {
     const auto expected = g_cas ? ph::PatternResult::APPLIED : ph::PatternResult::FAILED;
     CHECK(ph::rust_roots::install(lib) == expected, "install");
     CHECK(ph::rust_roots::install(lib) == expected, "a second pass");
-    const int result = strcmp(argv[3], "accepted") == 0 ? 0 : 1;
-    for (int form = 0; form < 3; form++) CHECK(client(form, port) == result, "form %d: not %s", form, argv[3]);
+    check(strcmp(argv[3], "accepted") == 0, "after the swap");
     printf("test_rust_roots: %d CA(s), %s\n", argc - 4, argv[3]);
 }

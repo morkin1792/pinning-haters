@@ -33,12 +33,13 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/testapp-deps
-          key: testapp-deps-openssl-3.4.1-ndk-r27c-v1
+          key: testapp-deps-openssl-3.4.1-ndk-r27c-v2
       - name: test app
         run: |
           tools/fetch_testapp_deps.sh ~/testapp-deps --openssl 3.4.1
           build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           platform=$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -1)
+          rustup target add aarch64-linux-android
           BUILD_TOOLS=$build_tools ANDROID_JAR=$platform/android.jar tests/test-app/build_manual.sh
           mkdir -p out && cp tests/test-app/build-manual/app-debug.apk out/testapp.apk
         env:

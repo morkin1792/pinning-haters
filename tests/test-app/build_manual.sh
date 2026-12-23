@@ -28,10 +28,11 @@ JAVA
 # and libcronet (tools/fetch_testapp_deps.sh unpacks all of it from the AARs).
 cronet=("$JARS_DIR"/cronet-api-*.jar "$JARS_DIR"/cronet-common-*.jar "$JARS_DIR"/cronet-embedded-*.jar
         "$JARS_DIR/protobuf-javalite-3.22.3.jar" "$JARS_DIR/androidx-core-1.10.1.jar")
-cp="$ANDROID_JAR:$JARS_DIR/okhttp-4.12.0.jar:$JARS_DIR/okio-jvm-3.6.0.jar:$JARS_DIR/kotlin-stdlib-1.8.21.jar:$(IFS=:; echo "${cronet[*]}")"
+conscrypt="$JARS_DIR/conscrypt-android-2.5.2.jar"  # the bundled_conscrypt checks
+cp="$ANDROID_JAR:$JARS_DIR/okhttp-4.12.0.jar:$JARS_DIR/okio-jvm-3.6.0.jar:$JARS_DIR/kotlin-stdlib-1.8.21.jar:$conscrypt:$(IFS=:; echo "${cronet[*]}")"
 find "$src/java" "$out/gen" -name '*.java' -print0 | xargs -0 javac --release 17 -g -nowarn -cp "$cp" -d "$out/classes"
 mapfile -d '' classes < <(find "$out/classes" -name '*.class' -print0)
-jars=("$JARS_DIR/okhttp-4.12.0.jar" "$JARS_DIR/okio-jvm-3.6.0.jar" "$JARS_DIR/kotlin-stdlib-1.8.21.jar" "${cronet[@]}")
+jars=("$JARS_DIR/okhttp-4.12.0.jar" "$JARS_DIR/okio-jvm-3.6.0.jar" "$JARS_DIR/kotlin-stdlib-1.8.21.jar" "$conscrypt" "${cronet[@]}")
 if [ -n "${MINIFY:-}" ]; then
     # A minified build: okhttp3.CertificatePinner loses its name, which is what the string-anchored
     # pinner target exists for. R8 ships inside build-tools' d8.jar.
@@ -44,7 +45,7 @@ fi
 # JNI helper for the executable-bytes check (needs the NDK; the APK still builds without it).
 ndk=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}
 mkdir -p "$out/lib/arm64-v8a"
-cp "$JARS_DIR"/cronet-jni/arm64-v8a/libcronet.*.so "$out/lib/arm64-v8a/"
+cp "$JARS_DIR"/aar-jni/arm64-v8a/*.so "$out/lib/arm64-v8a/"
 if [ -d "$ndk" ]; then
     mkdir -p "$out/lib/arm64-v8a"
     "$ndk"/toolchains/llvm/prebuilt/*/bin/clang --target=aarch64-linux-android30 -shared -fPIC -O2 -Wall \
@@ -68,6 +69,18 @@ if [ -n "$ndk" ] && [ -n "${OPENSSL_DIR:-}" ] && [ -f "$OPENSSL_DIR/libssl.so" ]
     "$ndk"/toolchains/llvm/prebuilt/*/bin/clang --target=aarch64-linux-android30 -shared -fPIC -O2 -Wall \
         -I"$OPENSSL_DIR/include" -o "$out/lib/arm64-v8a/libtestdyn.so" "$src/cpp/dynamic_openssl.c" \
         -L"$OPENSSL_DIR" -lssl -lcrypto
+fi
+# The Rust clients of tests/rust_roots for the rust_roots check. Needs cargo with the Android target
+# (rustup target add aarch64-linux-android).
+if [ -d "$ndk" ] && command -v cargo >/dev/null && [ -d "$(rustc --print target-libdir --target aarch64-linux-android)" ]; then
+    bin=$(echo "$ndk"/toolchains/llvm/prebuilt/*/bin)
+    (cd "$here/../rust_roots" &&
+        CC_aarch64_linux_android="$bin/aarch64-linux-android30-clang" AR_aarch64_linux_android="$bin/llvm-ar" \
+        CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android30-clang" \
+        cargo build --release --locked --quiet --target aarch64-linux-android --target-dir build/target)
+    cp "$here/../rust_roots/build/target/aarch64-linux-android/release/librust_roots_fixture.so" "$out/lib/arm64-v8a/"
+    "$bin/clang" --target=aarch64-linux-android30 -shared -fPIC -O2 -Wall -o "$out/lib/arm64-v8a/libtestrust.so" \
+        "$src/cpp/rust_client.c" -L"$out/lib/arm64-v8a" -lrust_roots_fixture
 fi
 
 (cd "$out" && python3 - <<'PY'

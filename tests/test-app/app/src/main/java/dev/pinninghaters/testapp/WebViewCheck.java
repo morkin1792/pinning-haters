@@ -29,7 +29,7 @@ import javax.net.ssl.HttpsURLConnection;
 final class WebViewCheck {
     private WebViewCheck() {}
 
-    private static final String URL = "https://untrusted-root.badssl.com/";
+    private static final String URL = "https://" + Checks.UNTRUSTED_HOST + "/";
 
     static void run(Activity activity, Consumer<String> done) {
         load(activity, URL, "webview", done, wv -> done.accept("webview PASS: loaded " + URL + " (Chromium verifier overridden)"));
