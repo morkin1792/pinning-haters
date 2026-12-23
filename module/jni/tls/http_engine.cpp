@@ -8,12 +8,11 @@
 // see <https://www.gnu.org/licenses/> for details.
 #include "http_engine.h"
 
-#include <elf.h>
-#include <link.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "../log/log.h"
+#include "jni_table.h"
 
 namespace ph::http_engine {
 
@@ -25,8 +24,6 @@ namespace {
 // initial value stands when no CA list came from the companion at all.
 const char* g_trust_reason = "no_proxy_ca";
 const char* g_trust_step = "X509Util";
-
-#if __has_include(<jni.h>)
 
 struct Jni {
     JNIEnv* env;
@@ -152,12 +149,6 @@ bool find_preloaded(got::Library* out) {
     return out->phdr != nullptr;
 }
 
-#else
-
-void add_pkp() {}
-
-#endif  // <jni.h>
-
 // ---- pins ---------------------------------------------------------------------------------------
 
 // A library that was loaded before this module ran has registered its methods already and does not read
@@ -165,49 +156,17 @@ void add_pkp() {}
 enum class Preloaded { NO, PATCHED, FAILED } g_preloaded = Preloaded::NO;
 
 // CronetUrlRequestContext.addPkp(long adapter, host, byte[][] hashes, boolean subdomains, long expiry).
-// JNI code generators have declared the two reference arguments by type and as plain objects.
-const char* const kAddPkpSignatures[] = {
-    "(JLjava/lang/String;[[BZJ)V",
-    "(JLjava/lang/Object;Ljava/lang/Object;ZJ)V",
-};
-
-bool mapped(const got::Library& lib, uintptr_t a, uint32_t flags) {
-    for (uint16_t i = 0; i < lib.phnum; i++) {
-        const ElfW(Phdr)& p = lib.phdr[i];
-        if (p.p_type == PT_LOAD && (p.p_flags & flags) == flags && a >= lib.bias + p.p_vaddr &&
-            a - lib.bias - p.p_vaddr < p.p_memsz)
-            return true;
-    }
-    return false;
-}
-
-bool is_signature(const got::Library& lib, uintptr_t a) {
-    for (const char* s : kAddPkpSignatures) {
-        const size_t len = strlen(s) + 1;
-        if (mapped(lib, a, PF_R) && mapped(lib, a + len - 1, PF_R) && memcmp(reinterpret_cast<const void*>(a), s, len) == 0)
-            return true;
-    }
-    return false;
+// JNI code generators have declared the two reference arguments by type and as plain objects. The
+// method's own name is generated and changes.
+bool is_add_pkp(const char*, const char* signature) {
+    return strcmp(signature, "(JLjava/lang/String;[[BZJ)V") == 0 ||
+           strcmp(signature, "(JLjava/lang/Object;Ljava/lang/Object;ZJ)V") == 0;
 }
 
 }  // namespace
 
-void** locate_add_pkp_slot(const got::Library& lib) {
-    void** found = nullptr;
-    for (uint16_t i = 0; i < lib.phnum; i++) {
-        if (lib.phdr[i].p_type != PT_GNU_RELRO) continue;
-        const uintptr_t end = lib.bias + lib.phdr[i].p_vaddr + lib.phdr[i].p_memsz;
-        for (uintptr_t a = (lib.bias + lib.phdr[i].p_vaddr + 7) & ~uintptr_t{7}; a + 24 <= end; a += 8) {
-            auto* row = reinterpret_cast<uintptr_t*>(a);  // {name, signature, fnPtr}
-            if (!mapped(lib, row[2], PF_X) || !mapped(lib, row[0], PF_R) || !is_signature(lib, row[1])) continue;
-            if (found) return nullptr;  // ambiguous: never guess
-            found = reinterpret_cast<void**>(&row[2]);
-        }
-    }
-    return found;
-}
+void** locate_add_pkp_slot(const got::Library& lib) { return jni_table::find_method(lib, is_add_pkp); }
 
-#if __has_include(<jni.h>)
 bool register_add_pkp(JNIEnv* env, const got::Library& lib) {
     void** slot = locate_add_pkp_slot(lib);
     if (!slot) return false;
@@ -239,7 +198,6 @@ void add_roots(JNIEnv* env, const uint8_t* cas, size_t size) {
     if (!g_trust_step) g_trust_reason = nullptr;
     env->PopLocalFrame(nullptr);
 }
-#endif
 
 PatternResult install(const got::Library& lib) {
     // An app may ship a Cronet of its own under the same file name; its Java side is patched in the DEX.

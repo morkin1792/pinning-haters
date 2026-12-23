@@ -7,6 +7,9 @@ All notable changes to pinning-haters are recorded here. The format follows
 
 ### Added
 
+- `real_chain` covers a Conscrypt the app bundles or Play services installs. Tested with TLS handshakes
+  on a desktop Java VM (2.5.2 and 2.10.0) and on the Android libraries of 2.5.2 to 2.10.0; not yet seen
+  on a device.
 - `static_openssl` covers OpenSSL 4.x. Tested on the host with builds of 4.0.4 and 4.1.1; not yet seen
   on a device.
 - Unity's `UnityWebRequest` accepts the proxy without the CA mount: its trust check goes through a

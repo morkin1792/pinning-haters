@@ -2,7 +2,8 @@
 // Host-side test for the static-BoringSSL table locator: synthetic ADRP+ADD decoding, then (for
 // every library given on the command line: libflutter.so builds, WebRTC, OpenTok, …) a file "load" — PT_LOADs copied to their vaddrs,
 // R_AARCH64_RELATIVE applied — and a run of the real locator over it. The same loader serves the
-// HttpEngine pin table locator (tls/http_engine.cpp): made-up tables first, then real libraries.
+// JNI registration table locators (tls/http_engine.cpp, tls/conscrypt_chain.cpp): made-up tables first,
+// then real libraries.
 #include <elf.h>
 #include <fcntl.h>
 #include <link.h>
@@ -17,8 +18,10 @@
 #include "log/log.h"
 #include "tls/boringssl_table.h"
 #include "tls/chain_swap.h"
+#include "tls/conscrypt_chain.h"
 #include "tls/http_engine.h"
 #include "tls/openssl_table.h"
+#include "tls/tls_hooks.h"
 
 using namespace ph;
 
@@ -27,6 +30,9 @@ namespace ph::log {
 void write(ipc::LogLevel, const char*, ...) {}
 void coverage(SurfaceId, const char*, ...) {}
 }  // namespace ph::log
+namespace ph::tls {
+const RealChain* real_chain_for(const char*, uint16_t) { return nullptr; }  // tests/conscrypt has one
+}
 
 static int checks = 0;
 #define CHECK(cond)                                                          \
@@ -63,8 +69,8 @@ static int synthetic() {
     return 0;
 }
 
-// The pin method's row among others in a made-up JNI registration table.
-static int http_engine_table() {
+// HttpEngine's pin method and Conscrypt's certificate method among others in a made-up JNI registration table.
+static int jni_tables() {
     alignas(16) static char strings[256];
     static uintptr_t table[12];
     static uint32_t code[16];
@@ -74,18 +80,17 @@ static int http_engine_table() {
     strcpy(strings + 16, "(JLjava/lang/String;)V");
     strcpy(strings + 64, "(JLjava/lang/String;[[BZJ)V");
     strcpy(strings + 128, "(JLjava/lang/Object;Ljava/lang/Object;ZJ)V");
-    const ElfW(Half) count = 4;
+    const ElfW(Half) count = 3;
     ElfW(Phdr) ph[count] = {};
     auto segment = [&](int i, uint32_t type, uint32_t flags, uintptr_t start, size_t size) {
         ph[i].p_type = type;
         ph[i].p_flags = flags;
         ph[i].p_vaddr = start;
-        ph[i].p_memsz = size;
+        ph[i].p_filesz = ph[i].p_memsz = size;
     };
     segment(0, PT_LOAD, PF_R, text, sizeof(strings));
     segment(1, PT_LOAD, PF_R | PF_W, rows, sizeof(table));
     segment(2, PT_LOAD, PF_R | PF_X, exec, sizeof(code));
-    segment(3, PT_GNU_RELRO, PF_R, rows, sizeof(table));
     got::Library lib{};
     lib.phdr = ph;
     lib.phnum = count;
@@ -108,11 +113,24 @@ static int http_engine_table() {
     row(2, text, text + 64, exec + 8);
     row(3, text, text + 128, exec + 12);  // two candidates: never guess
     CHECK(http_engine::locate_add_pkp_slot(lib) == nullptr);
+    // Conscrypt's row is told by its name and by the holder class in any package.
+    strcpy(strings, "SSL_get0_peer_certificates");
+    strcpy(strings + 64, "(JLa/b/org/conscrypt/NativeSsl;)[[B");
+    row(3, text, text, exec);
+    CHECK(conscrypt_chain::locate_slot(lib) == third);
+    strcpy(strings + 64, "(JLa/b/org/conscrypt/NativeSsl;)[B");
+    CHECK(conscrypt_chain::locate_slot(lib) == nullptr);
+    CHECK(conscrypt_chain::install(lib) == PatternResult::ABSENT);
+    strings[0] = 'T';  // another method with the same signature
+    strcpy(strings + 64, "(JLa/b/org/conscrypt/NativeSsl;)[[B");
+    CHECK(conscrypt_chain::locate_slot(lib) == nullptr);
+    CHECK(conscrypt_chain::install(lib) == PatternResult::FAILED);
     return 0;
 }
 
+// CONSCRYPT: a BoringSSL that also registers Conscrypt's native methods.
 // SHARED: OpenSSL's own libssl.so and libcrypto.so, or BoringSSL's libcrypto.so. No backend here may claim one.
-enum class Expect { BORINGSSL, OPENSSL, HTTP_ENGINE, SHARED };
+enum class Expect { BORINGSSL, CONSCRYPT, OPENSSL, HTTP_ENGINE, SHARED };
 
 // Loads an ELF file the way the dynamic linker would lay it out, enough for read-only scanning.
 static int locate_in_file(const char* path, Expect expect) {
@@ -246,6 +264,17 @@ static int locate_in_file(const char* path, Expect expect) {
         munmap(region, span);
         munmap(file, st.st_size);
         return 0;
+    }
+    void** const peer = conscrypt_chain::locate_slot(lib);
+    CHECK((peer != nullptr) == (expect == Expect::CONSCRYPT));
+    if (peer) {
+        printf("%s: SSL_get0_peer_certificates code pointer at 0x%zx -> 0x%zx\n", path,
+               reinterpret_cast<uintptr_t>(peer) - base, reinterpret_cast<uintptr_t>(*peer) - base);
+        void* const before = *peer;
+        CHECK(conscrypt_chain::install(lib) == PatternResult::APPLIED);
+        CHECK(*peer != before);
+    } else {
+        CHECK(conscrypt_chain::install(lib) == PatternResult::ABSENT);
     }
     if (expect == Expect::SHARED) {
         CHECK(boringssl_table::install(lib) == PatternResult::ABSENT);
@@ -384,7 +413,7 @@ int chain_swap_checks() {
 int main(int argc, char** argv) {
     if (synthetic()) return 1;
     if (chain_swap_checks()) return 1;
-    if (http_engine_table()) return 1;
+    if (jni_tables()) return 1;
     Expect expect = Expect::BORINGSSL;
     int libraries = 0;
     for (int i = 1; i < argc; i++) {
@@ -398,6 +427,10 @@ int main(int argc, char** argv) {
         }
         if (strcmp(argv[i], "--shared") == 0) {
             expect = Expect::SHARED;
+            continue;
+        }
+        if (strcmp(argv[i], "--conscrypt") == 0) {
+            expect = Expect::CONSCRYPT;
             continue;
         }
         libraries++;

@@ -8,12 +8,9 @@
 // see <https://www.gnu.org/licenses/> for details.
 #pragma once
 
+#include <jni.h>
 #include <stddef.h>
 #include <stdint.h>
-
-#if __has_include(<jni.h>)
-#include <jni.h>
-#endif
 
 #include "../got/got_hook.h"
 #include "../hooks/targets.h"
@@ -31,7 +28,6 @@
 //   library in Zygote, before this module runs: there the method is registered again at start-up.
 namespace ph::http_engine {
 
-#if __has_include(<jni.h>)
 // `cas` is [uint32 len][DER]... (may be empty). Called once, after specialization and before install().
 // The outcome is reported when the app loads the library: most apps never do.
 // With a library that Zygote loaded it also takes care of the pins.
@@ -39,7 +35,6 @@ void add_roots(JNIEnv* env, const uint8_t* cas, size_t size);
 
 // Exposed for the host test: registers the do-nothing pin method over the one `lib` registered.
 bool register_add_pkp(JNIEnv* env, const got::Library& lib);
-#endif
 
 PatternResult install(const got::Library& lib);
 

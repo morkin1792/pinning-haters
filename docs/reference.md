@@ -338,6 +338,12 @@ to be 443. The session's layout is not trusted blindly: `certs` is found as the 
 one holding the table's address, every pointer is read with a call that fails instead of
 faulting, and the leaf must be well-formed DER, or the chain is left as served.
 
+**A Conscrypt the app brings along** (its own copy, or the one Play services installs) has BoringSSL
+linked in, but its Java side reads the peer's certificates through one native method,
+`SSL_get0_peer_certificates`. The library registers its native methods from a table in its data pages;
+that method's entry is changed after the library is loaded and before it registers them. The host and
+port are found as for a static BoringSSL.
+
 **Connections to a bare address** carry no server name. The host is then the first IPv4 address the
 proxy's certificate lists, which is the address the app dialled or, when the proxy copied the real
 certificate's list, one that the same certificate covers.
@@ -348,9 +354,10 @@ What each stack gets:
 |---|---|
 | Java/Kotlin on the platform provider: `HttpsURLConnection`, OkHttp (so Retrofit and React Native), Volley, TrustKit, a hand-written check on `getPeerCertificates()`, the platform `TrustManager` called after the handshake (`X509TrustManagerExtensions`, OkHttp's chain cleaner) | real chain |
 | Flutter (dart:io), other static BoringSSL using the x509 method table | real chain |
+| Conscrypt bundled by the app, or installed by Play services | real chain; tested on a desktop Java VM, not yet seen on a device |
 | WebView, Cronet | not yet: Chromium reads the chain in its own code; the `chromium` patch still makes them connect |
 | OpenSSL/BoringSSL the app ships as shared libraries (`libssl.so` next to libcurl, gRPC or the app's own code): the certificate getters a native pin check calls, `SSL_get_peer_certificate`, `SSL_get1_peer_certificate`, `SSL_get0_peer_certificate`, `SSL_get_peer_cert_chain`, `SSL_get0_verified_chain` | real chain, as X509 objects parsed by the bundled library's own `d2i_X509` |
-| TLS linked statically into the app's library (OpenSSL, or BoringSSL used through its custom-verify API), Conscrypt bundled by the app, Go, Rust, Unity, Mono | not yet; the existing overrides still apply where they exist |
+| TLS linked statically into the app's library (OpenSSL, or BoringSSL used through its custom-verify API), Go, Rust, Unity, Mono | not yet; the existing overrides still apply where they exist |
 
 The fetch is the feature's one cost: the phone connects to each server itself, outside the
 interception proxy, and the server sees that connection. `real_chain_proxy` sends the fetch through a

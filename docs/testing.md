@@ -57,6 +57,9 @@ What runs, in order:
    Libraries after `--shared` must be left alone by both table backends, with no `pattern_not_found`:
    OpenSSL's own `libssl.so` and `libcrypto.so`, and BoringSSL's `libcrypto.so`. The runner passes
    `tools/reference-libs/openssl-shared/*.so` (gitignored).
+   Libraries after `--conscrypt` must yield the certificate method's entry of `tls/conscrypt_chain.cpp`,
+   and no other library may. The runner passes `tools/reference-libs/conscrypt/*.so` (gitignored): the
+   arm64 library out of the `conscrypt-android` AARs 2.5.2, 2.5.3, 2.6.3 and 2.10.0.
    The OpenSSL locator was run on builds of 3.0.16, 3.4.1, 3.5.10, 4.0.4 and 4.1.1 on 2026-12-22.
 6. `test_self_remap`: the test binary re-maps its own mappings with `hide/self_remap.cpp`, then
    checks that `/proc/self/maps` no longer names the file while code, `.rodata`, `.data` and `.bss`
@@ -69,6 +72,11 @@ What runs, in order:
 9. `tests/http_engine/run.sh`: runs the JNI half of `tls/http_engine.cpp` on the host's Java VM with
    `-Xcheck:jni`, against stand-ins for both layouts of Cronet's trust store class and with none:
    certificates go in, garbage is skipped, and a pin method registered earlier is replaced.
+10. `tests/conscrypt/run.sh`: TLS handshakes with real Conscrypt builds on the host's Java VM. Its
+   `verifyCertificateChain` is patched as on a device and the certificate method is swapped by
+   `tls/conscrypt_chain.cpp`; the session must show the chain a stand-in for the companion returns, and
+   the served one when that has none. The runner passes `tools/reference-libs/conscrypt/*.jar`
+   (gitignored): `conscrypt-openjdk-uber` 2.5.2 and 2.10.0, which CI downloads from Maven Central.
 
 `ALL HOST TESTS PASSED` is the success line. CI runs this and the contract check in
 `.github/workflows/contract.yml` on every push.

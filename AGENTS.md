@@ -1407,6 +1407,21 @@ import slots of the calling library, the edge the bundled-TLS rows already use. 
 Verified on the K20: `dynamic_openssl` (OpenSSL 3.4.1 shared, SPKI pins over
 `SSL_get_peer_cert_chain`, both leaf getters) FAILs with `real_chain: false`, PASSes with `true`.
 
+### `real_chain` for a bundled Conscrypt: the JNI registration table again (2026-12-22)
+
+BoringSSL is linked into the library, so there is no import slot. With `verifyCertificateChain` patched to
+return, Conscrypt's session has no peer certificates at the end of a handshake and asks for them through
+one native method, a path it has for resumed sessions. That method is swapped the way HttpEngine's pin
+method is, `tls/jni_table.cpp`. Decisions:
+
+- **The table is in `.data` here, not in RELRO** (all four versions measured), so the search covers every
+  writable segment's file-backed part.
+- **The row is told by the method's name plus the end of its signature**, never by the class: Play services
+  ships the library with its package renamed. The name alone is not enough, BoringSSL has a function of
+  that name and other libraries mention it.
+- **One replacement function per copy**, four in all: the native method receives nothing that tells which
+  library it belongs to, and two copies in one process are normal (the app's and an SDK's).
+
 ### Minified OkHttp is found by its failure message (2026-12-18)
 
 OkHttp ships no rule that keeps its class names, so a release build with R8 renames

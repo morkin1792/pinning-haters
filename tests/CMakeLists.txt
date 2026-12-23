@@ -3,6 +3,10 @@ project(pinning_haters_host_tests CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(JNI ${CMAKE_CURRENT_SOURCE_DIR}/../module/jni)
+find_program(JAVAC javac REQUIRED)  # the JDK's jni.h; find_package(JNI) also asks for AWT
+file(REAL_PATH ${JAVAC} JAVAC)
+cmake_path(GET JAVAC PARENT_PATH JDK_INCLUDE)
+cmake_path(REPLACE_FILENAME JDK_INCLUDE include)
 
 add_executable(test_dex_patcher dex_patcher/test_dex_patcher.cpp
     ${JNI}/dex/dex_parser.cpp ${JNI}/dex/dex_patcher.cpp ${JNI}/hooks/targets_java.cpp)
@@ -16,8 +20,8 @@ target_link_libraries(test_got PRIVATE pthread)
 add_executable(test_config host/test_config.cpp ${JNI}/config/config.cpp)
 target_include_directories(test_config PRIVATE ${JNI})
 
-add_executable(test_boringssl_table host/test_boringssl_table.cpp ${JNI}/tls/boringssl_table.cpp ${JNI}/tls/chain_swap.cpp ${JNI}/tls/openssl_table.cpp ${JNI}/tls/http_engine.cpp ${JNI}/got/got_hook.cpp)
-target_include_directories(test_boringssl_table PRIVATE ${JNI})
+add_executable(test_boringssl_table host/test_boringssl_table.cpp ${JNI}/tls/boringssl_table.cpp ${JNI}/tls/chain_swap.cpp ${JNI}/tls/openssl_table.cpp ${JNI}/tls/http_engine.cpp ${JNI}/tls/jni_table.cpp ${JNI}/tls/conscrypt_chain.cpp ${JNI}/got/got_hook.cpp)
+target_include_directories(test_boringssl_table PRIVATE ${JNI} ${JDK_INCLUDE} ${JDK_INCLUDE}/linux)
 target_link_libraries(test_boringssl_table PRIVATE pthread)
 
 add_executable(test_self_remap host/test_self_remap.cpp ${JNI}/hide/self_remap.cpp)

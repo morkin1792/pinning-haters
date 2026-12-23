@@ -39,15 +39,19 @@ extern "C" JNIEXPORT void JNICALL Java_Main_registerPins(JNIEnv* env, jclass, jc
 extern "C" JNIEXPORT jboolean JNICALL Java_Main_replacePins(JNIEnv* env, jclass, jboolean current) {
     ph::got::Library lib;
     if (!ph::got::find_library("libcheck.so", &lib)) return JNI_FALSE;
-    // This library, with a RELRO segment that holds only the wanted row.
+    // This library, with a writable segment that holds only the wanted row.
     ElfW(Phdr) phdr[32];
     uint16_t n = 0;
     for (uint16_t i = 0; i < lib.phnum && n < 31; i++)
-        if (lib.phdr[i].p_type == PT_LOAD) phdr[n++] = lib.phdr[i];
+        if (lib.phdr[i].p_type == PT_LOAD) {
+            phdr[n] = lib.phdr[i];
+            phdr[n++].p_flags &= ~static_cast<uint32_t>(PF_W);
+        }
     phdr[n] = {};
-    phdr[n].p_type = PT_GNU_RELRO;
+    phdr[n].p_type = PT_LOAD;
+    phdr[n].p_flags = PF_R | PF_W;
     phdr[n].p_vaddr = reinterpret_cast<uintptr_t>(&kRows[current ? 1 : 0]) - lib.bias;
-    phdr[n].p_memsz = sizeof(kRows[0]);
+    phdr[n].p_filesz = phdr[n].p_memsz = sizeof(kRows[0]);
     lib.phdr = phdr;
     lib.phnum = static_cast<uint16_t>(n + 1);
     return ph::http_engine::register_add_pkp(env, lib);

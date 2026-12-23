@@ -58,6 +58,16 @@ jobs:
         with:
           name: static-openssl-fixture
           path: tools/reference-libs/boringssl-negative
+      - name: fetch Conscrypt for the desktop JVM
+        run: |
+          mkdir -p tools/reference-libs/conscrypt && cd tools/reference-libs/conscrypt
+          for v in 2.5.2 2.10.0; do
+            curl -fsSLO --retry 3 "https://repo1.maven.org/maven2/org/conscrypt/conscrypt-openjdk-uber/$v/conscrypt-openjdk-uber-$v.jar"
+          done
+          sha256sum -c <<'SUMS'
+          eaf537d98e033d0f0451cd1b8cc74e02d7b55ec882da63c88060d806ba89c348  conscrypt-openjdk-uber-2.5.2.jar
+          69bf993353dd86d493b3bf07152aa124a5de0adad92bec11ee77c10f9d78e59b  conscrypt-openjdk-uber-2.10.0.jar
+          SUMS
       - name: run
         env:
           CMAKE_GENERATOR: Ninja

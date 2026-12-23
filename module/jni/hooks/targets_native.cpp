@@ -9,6 +9,7 @@
 #include "../art/aot_fallback.h"
 #include "../dex/dex_intercept.h"
 #include "../tls/boringssl_table.h"
+#include "../tls/conscrypt_chain.h"
 #include "../tls/http_engine.h"
 #include "../tls/openssl_table.h"
 #include "../tls/tls_hooks.h"
@@ -119,6 +120,12 @@ const NativeTarget kNativeTargets[] = {
     CHAIN_ROW("SSL_get_peer_cert_chain", bundled_get_peer_cert_chain, "peer chain"),
     CHAIN_ROW("SSL_get0_verified_chain", bundled_get0_verified_chain, "verified chain"),
 #undef CHAIN_ROW
+    // The same for a Conscrypt the app brings along, whose BoringSSL is linked in: one native method in the
+    // library's registration table, whatever the file is called. Its chain check is patched in the DEX.
+    // tls/conscrypt_chain.h.
+    {"<app-private library>", "NativeCrypto.SSL_get0_peer_certificates", nullptr, nullptr, nullptr, PATTERN, Tier::MAX,
+     SurfaceId::PEER_CHAIN, "bundled Conscrypt peer chain → the real server's (JNI registration table)",
+     &conscrypt_chain::install, PH_CHROMIUM_LIBS "|libflutter.so"},
 
     // ---- C: no symbol to resolve. The locator finds BoringSSL's ssl_crypto_x509_method table and
     //      the write is a RELRO pointer swap: a data page in an app-private library, the same class
