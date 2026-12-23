@@ -571,7 +571,7 @@ void* serve_thread(void* arg) {
 bool reads_system_ca_files(const char* package) {
     // The library files: extracted next to the APK, or stored uncompressed inside it (the name is in
     // the zip's central directory, at the end of the file).
-    static const char* const libs[] = {"libunity.so", "libgojni.so"};
+    static const char* const libs[] = {"libgojni.so"};
     for (const char* lib : libs) {
         char pattern[512];
         snprintf(pattern, sizeof(pattern), "/data/app/*/%s-*/lib/arm64/%s", package, lib);

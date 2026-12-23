@@ -1425,8 +1425,8 @@ those two pointers (`static_openssl_connected`, `tls/bundled_chain.cpp`). Heap d
   their exports, the condition `static_openssl` already has.
 
 Tested on the host with real TLS 1.2 and 1.3 handshakes, new and resumed, under the address sanitizer, on
-1.1.1w, 3.0.16, 3.4.1, 4.0.4 and 4.1.0 (`tests/native_tls/openssl.cpp`). Device check pending:
-`static_openssl_pins`.
+1.1.1w, 3.0.16, 3.4.1, 4.0.4 and 4.1.0 (`tests/native_tls/openssl.cpp`), and on the K20 with 3.5.10 and
+4.1.1 (`static_openssl_pins`).
 
 ### `real_chain` for a bundled Conscrypt: the JNI registration table again (2026-12-22)
 
@@ -1480,7 +1480,8 @@ trusts comes from one of three places, and each is data or Java:
 - **The system CA folder** (`rustls-native-certs`): `trust_proxy_ca` answers it. Not automatic, because the
   mount is decided at start-up by library name and a Rust library is named after its app.
 
-Not reached: a `ServerCertVerifier` the app wrote, and a root it embeds itself. Device check pending.
+Not reached: a `ServerCertVerifier` the app wrote, and a root it embeds itself. The compiled-in list was
+seen working on the K20 (`rust_roots`, 2026-12-23); the platform verifier still waits for a phone.
 
 ### mbedTLS and wolfSSL: hook the call that starts a connection (2026-12-22)
 
@@ -1623,9 +1624,9 @@ What was built, and why each part is the way it is:
 - **The CA comes from the proxy.** An interception proxy sends its self-signed root after the
   certificate it makes up for any host; a handshake with the redirect address yields it. The user CA
   store is the fallback. The user configures nothing new.
-- **Automatic only for apps that need it**: `libunity.so` or `libgojni.so` in the APK. The mount is a
-  trace (a `tmpfs` line in the app's `/proc/self/mountinfo`), so it is not added to apps whose TLS
-  the module already handles.
+- **Automatic only for apps that need it**: `libgojni.so` in the APK. The mount is a trace (a `tmpfs` line
+  in the app's `/proc/self/mountinfo`), so it is not added to apps whose TLS the module already handles.
+  `libunity.so` was on the list until the check of `UnityWebRequest` itself was reached (next sections).
 - Testing it needs the proxy CA *absent* from the system folder. The companion lives in the init
   mount namespace, so hiding the CA from it hides it from the whole phone; that is the realistic
   case and was done with a bind mount, then undone.
@@ -1688,8 +1689,10 @@ runtime, which differ in one entry (`create_client` has a workaround for Mono's 
   function says so. libunity's import of `connect` is called after that and before the handshake, so
   one import slot replaces a polling thread. The search repeats until both copies are swapped, because
   the engine can open a connection of its own before curl starts.
-- `trust_proxy_ca` stays automatic for Unity until a phone confirms this. It leaves a line in the
-  app's mount list, and this does not.
+- **Unity left the automatic list of `trust_proxy_ca` with this** (2026-12-23). The mount leaves a line in
+  the app's mount list, and this does not. On the K20, with the proxy's CA hidden from the system store,
+  all seven request checks of the fixture pass without the mount, and all seven fail with the engine hooks
+  off. A game whose tables are not found gets a warning in the log that names the key.
 
 ### The redirect ends in a relay, not at the proxy (owner request, 2026-12-22)
 

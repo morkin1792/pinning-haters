@@ -128,15 +128,16 @@ try {
 <dialog id="proxyca-info">
   <h2>Proxy CA for system-store apps</h2>
   <p>Some apps check certificates against the CA files of the phone themselves instead of asking
-  Android: Unity games and Go code. For them, turning off pinning is not enough; they also need to
-  trust your proxy.</p>
+  Android, in code the module cannot reach: Go, and some Rust. For them, turning off pinning is not
+  enough; they also need to trust your proxy.</p>
   <dl>
     <dt>What it does</dt>
     <dd>The proxy's CA is added to the phone's CA folder as this app sees it, nowhere else. The CA is
     read from the proxy itself (the redirect address), or from the CAs you installed on the phone.
     Nothing to set up.</dd>
     <dt>Automatic</dt>
-    <dd>On when the app ships Unity or Go, off otherwise.</dd>
+    <dd>On when the app ships Go, off otherwise. Choose <b>always</b> for a Rust app that reads the CA
+    files, or for a Unity game that still refuses the proxy.</dd>
     <dt>What it costs</dt>
     <dd>The app's list of mounts shows one more line, a <code>tmpfs</code> on the CA folder. An app
     that inspects its own mounts can see it.</dd>

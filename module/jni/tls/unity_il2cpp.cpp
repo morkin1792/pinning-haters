@@ -182,7 +182,7 @@ void* orig_connect = nullptr;
 // curl's table exists from its first use on, which no exported function announces; its first
 // connection comes after that and before the handshake.
 int connect_hook(int fd, const sockaddr* address, socklen_t length) {
-    static int known = 0;
+    static int known = 0, searches = 0;
     // Until both copies are ours: a connection of the engine itself can come before curl's first.
     // The search reads about a megabyte, nothing next to a connection.
     if (__atomic_load_n(&known, __ATOMIC_RELAXED) < 2) {
@@ -190,6 +190,9 @@ int connect_hook(int fd, const sockaddr* address, socklen_t length) {
         const int now = got::find_library("libunity.so", &unity) ? patch_unity_tables(unity) : 0;
         if (__atomic_exchange_n(&known, now, __ATOMIC_RELAXED) < now)
             PH_LOGI("[unity_il2cpp] UnityTls tables accepting every certificate: %d (UnityWebRequest, .NET)", now);
+        // Not on the first connections: the engine's own can come before curl builds its table.
+        if (now < 2 && __atomic_add_fetch(&searches, 1, __ATOMIC_RELAXED) == 5)
+            PH_LOGW("[unity_il2cpp] only %d of 2 UnityTls tables found; if UnityWebRequest refuses the proxy, set trust_proxy_ca for this app", now);
     }
     return reinterpret_cast<decltype(&connect_hook)>(orig_connect)(fd, address, length);
 }

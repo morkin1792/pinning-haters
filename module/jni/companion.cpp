@@ -403,7 +403,7 @@ void companion_main(int client) {
     const relay::Log relay_log = !cfg.log_enabled ? relay::Log::OFF : cfg.log_verbose ? relay::Log::ALL : relay::Log::FAILURES;
     const std::string redirect = sync_redirect(req.uid, safe_package_name(req.package) ? req.package : "unknown", pkg, relay_log);
     // trust_proxy_ca: forced either way, or automatic when the app ships a stack that trusts the
-    // system CA files rather than Android's trust manager verdict (Unity, Go).
+    // system CA files rather than Android's trust manager verdict and that no hook reaches (Go).
     if (d.target && (pkg.trust_proxy_ca == 1 || (pkg.trust_proxy_ca == -1 && chain::reads_system_ca_files(req.package))))
         d.flags2 |= FLAG2_PROXY_CA;
     std::vector<uint8_t> engine_cas;

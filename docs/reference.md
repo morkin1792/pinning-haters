@@ -127,7 +127,7 @@ The complete schema is `examples/config.example.json`:
     "com.example.straighttoproxy": { "redirect": "192.168.1.10:8081", "relay": false },
     "com.example.noextraconnection": { "redirect": "192.168.1.10:8081", "real_chain": false },
     "com.example.mutualtls": { "export_client_cert": true },
-    "com.example.unitygame": { "redirect": "192.168.1.10:8081", "trust_proxy_ca": true }
+    "com.example.goapp": { "redirect": "192.168.1.10:8081", "trust_proxy_ca": true }
   },
   "real_chain": true,
   "real_chain_proxy": "",
@@ -159,7 +159,7 @@ The complete schema is `examples/config.example.json`:
 | `packages.<pkg>.real_chain` | bool | the global value | The same for one package; `false` opts that app out. |
 | `real_chain_proxy` | `"<ipv4>:<port>"` | unset | An HTTP proxy (CONNECT) the companion fetches real chains through, for a phone that cannot reach the servers itself or when the fetch should leave from another address. A plain forwarding proxy, not the interception proxy. |
 | `packages.<pkg>.redirect` | `"<ipv4>:<port>"` | unset | Send that package's TCP 80 and 443 to a proxy with a firewall rule on its uid, for apps that ignore the system proxy. Off unless set. See [Apps that ignore the system proxy](#apps-that-ignore-the-system-proxy). |
-| `packages.<pkg>.trust_proxy_ca` | bool | automatic | The proxy's CA joins the system CA folders *as this app sees them* (a `tmpfs` in the app's own mount namespace, before any app code runs). For stacks that read those files themselves rather than asking Android: Unity (`UnityWebRequest`), Go. Unset: on when the app ships `libunity.so` or `libgojni.so`. The CA comes from the proxy (the root it sends after the certificate it makes up), or from the user CA store. See [The proxy's CA for system-store apps](#the-proxys-ca-for-system-store-apps-trust_proxy_ca). |
+| `packages.<pkg>.trust_proxy_ca` | bool | automatic | The proxy's CA joins the system CA folders *as this app sees them* (a `tmpfs` in the app's own mount namespace, before any app code runs). For stacks that read those files themselves rather than asking Android: Go, some Rust. Unset: on when the app ships `libgojni.so`. The CA comes from the proxy (the root it sends after the certificate it makes up), or from the user CA store. See [The proxy's CA for system-store apps](#the-proxys-ca-for-system-store-apps-trust_proxy_ca). |
 | `packages.<pkg>.export_client_cert` | bool | `false` | Mutual TLS: when the app presents a client certificate, save the certificate chain and its private key to `/data/adb/pinning_haters/client_certs/<package>/<host>-<hash>.pem` (root, 0600). Only for keys that exist in the app's memory; a key in the Android Keystore cannot be exported and the log says so. See [Client certificates](#client-certificates-export_client_cert). |
 | `packages.<pkg>.redirect_ports` | array of port numbers | `[]` | Further TCP ports of that package sent to the same proxy, for an API that is not on 80 or 443 (up to 16). Only with `redirect`. Shown in the launch log as `redirect=<ip:port>+8443,9443(relay)`. |
 | `packages.<pkg>.relay` | bool | `true` | How the redirected connections reach the proxy. `true`: through a relay in the root companion that asks the proxy for each destination with `CONNECT`, so any HTTP proxy works as it is. `false`: the firewall sends them to the proxy untouched, and the proxy must accept direct connections (Burp: "Support invisible proxying"). Only with `redirect`. See [The relay](#the-relay). |
@@ -227,7 +227,7 @@ reference, the surface-to-tier table and a triage walkthrough are in [coverage.m
 For **targeted packages, no CA installation is needed.** The conscrypt wrap accepts any chain the
 proxy presents, and the bundled-TLS hooks disable verification outright. The hostname in the proxy's
 certificate still has to match, which any interception proxy does by construction. The exception is
-a stack that reads the system CA files itself (Unity, Go): for those, `trust_proxy_ca` puts the
+a stack that reads the system CA files itself (Go): for those, `trust_proxy_ca` puts the
 proxy's CA in that one app's view of the system CA folder, automatically
 ([below](#the-proxys-ca-for-system-store-apps-trust_proxy_ca)).
 
@@ -363,11 +363,11 @@ What each stack gets:
 |---|---|
 | Java/Kotlin on the platform provider: `HttpsURLConnection`, OkHttp (so Retrofit and React Native), Volley, TrustKit, a hand-written check on `getPeerCertificates()`, the platform `TrustManager` called after the handshake (`X509TrustManagerExtensions`, OkHttp's chain cleaner) | real chain |
 | Flutter (dart:io), other static BoringSSL using the x509 method table | real chain |
-| Conscrypt bundled by the app, or installed by Play services | real chain; tested on a desktop Java VM, not yet seen on a device |
-| WebView: `getCertificate()`, and the certificate in `onReceivedSslError` | the real server's certificate, taken from port 443; not yet seen on a device. Not when the app installed Play services' security provider, whose copy of Conscrypt then does the parsing |
+| Conscrypt bundled by the app, or installed by Play services | real chain; the one from Play services is not yet seen on a device |
+| WebView: `getCertificate()`, and the certificate in `onReceivedSslError` | the real server's certificate, taken from port 443. Not when the app installed Play services' security provider, whose copy of Conscrypt then does the parsing |
 | Cronet, `HttpEngine` | nothing to do: their API does not show certificates to the app, and their own pins are switched off |
 | OpenSSL/BoringSSL the app ships as shared libraries (`libssl.so` next to libcurl, gRPC or the app's own code): the certificate getters a native pin check calls, `SSL_get_peer_certificate`, `SSL_get1_peer_certificate`, `SSL_get0_peer_certificate`, `SSL_get_peer_cert_chain`, `SSL_get0_verified_chain` | real chain, as X509 objects parsed by the bundled library's own `d2i_X509` |
-| OpenSSL linked into the app's own library, also together with libcurl (whose pinned-key check then sees the real server's key) | real chain, when `static_openssl` reaches the library, which means the build kept its exports; not yet seen on a device. `SSL_get0_verified_chain`, and checks made while the handshake is still running, see the proxy's |
+| OpenSSL linked into the app's own library, also together with libcurl (whose pinned-key check then sees the real server's key) | real chain, when `static_openssl` reaches the library, which means the build kept its exports. `SSL_get0_verified_chain`, and checks made while the handshake is still running, see the proxy's |
 | BoringSSL linked statically and used through its custom-verify API, mbedTLS, wolfSSL, Go, Rust, Unity, Mono | not yet; the existing overrides still apply where they exist |
 
 The fetch is the feature's one cost: the phone connects to each server itself, outside the
@@ -385,10 +385,9 @@ existing overrides still apply. The server sees one extra handshake from the dev
 ## The proxy's CA for system-store apps (`trust_proxy_ca`)
 
 Turning off pinning makes an app accept any certificate wherever the module reaches the check. Some
-stacks never ask Android: Unity's `UnityWebRequest` (UnityTLS, mbedTLS inside `libunity.so`) builds
-its list of trusted roots from the system CA folder and verifies in its own code; Go, and Rust with
-`rustls-native-certs`, read the folder directly. On a phone where the proxy CA is only a user CA, they
-reject the proxy with pinning off.
+stacks never ask Android and check in code the module cannot reach: Go, and Rust with
+`rustls-native-certs`, read the system CA folder directly. On a phone where the proxy CA is only a user
+CA, they reject the proxy with pinning off.
 
 The companion fixes what they read, for that app only. Right after specialization the app asks
 for it and waits; the companion stages a copy of each system CA folder plus the proxy's CA, mounts a
@@ -397,18 +396,20 @@ SELinux label onto them, and remounts it read-only. The CA is read from the prox
 handshake with the redirect address ending in the proxy's self-signed root; without a redirect, the
 user CA store is used. Nothing changes on disk or for any other app.
 
-Since then the module also turns off `UnityWebRequest`'s own trust check (`unity_il2cpp`), so Unity
-should no longer need the mount. It stays automatic for Unity until a phone has confirmed that; try
-`"trust_proxy_ca": false` if an app looks at its mounts.
+It turns itself on only for gomobile's `libgojni.so`, because it costs a trace: one `tmpfs` line in that
+app's `/proc/self/mountinfo`. Set the key by hand in two cases:
 
-Measured on the K20 with the proxy CA removed from the system folder: a Unity game's requests fail
-with `Curl error 60: Cert verify failed` with the module but without this, and go through with it.
+- **A Rust library that reads the folder.** It has the app's own name, so it cannot be recognised by it;
+  the log's `rust_tls` line says when the key may help.
+- **A Unity game that still refuses the proxy.** Unity's `UnityWebRequest` builds its list of trusted roots
+  from the same folder, but the module turns off its check (`unity_il2cpp`), so it normally needs nothing.
+  When that check is not found the log says so and names this key. The same goes for a game with
+  `surfaces.foreign_runtime` turned off.
 
-It turns itself on for Unity and for gomobile's `libgojni.so`. A Rust library has the app's own name, so
-for one that reads the folder set the key by hand; the log's `rust_tls` line says when that may help.
+It only adds trust. A pin the app wrote itself still compares the certificate.
 
-What it does not do: pinning that a Unity game writes in C# compares the certificate
-itself; `surfaces.foreign_runtime` turns that off. What it costs: one `tmpfs` line in that app's `/proc/self/mountinfo`.
+Measured on the K20 with the proxy CA removed from the system folder: a Unity game's requests go through
+with the defaults and without a mount, and with this key alone when `foreign_runtime` is off.
 
 ## Client certificates (`export_client_cert`)
 

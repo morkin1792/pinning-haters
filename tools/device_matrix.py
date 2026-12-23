@@ -73,9 +73,9 @@ EXPECT = {
     "dart_bad_cert_callback": (None, None, P, P),
     "unity_system_trust":    (P, P, P, P),
     "unity_cert_handler":    (F, P, P, P),
-    # trust_proxy_ca did its mount. unity_system_trust alone cannot tell on a phone whose system
-    # store already holds the proxy's CA. Without a redirect it depends on the user CA store.
-    "unity_ca_mounted":      (F, None, P, P),
+    # trust_proxy_ca did its mount where the matrix asks for it (the proxy column), and an app that
+    # did not ask keeps a clean mount list.
+    "unity_ca_mounted":      (F, F, P, F),
     "dotnet_system_trust":   (P, P, P, P),
     "dotnet_callback":       (F, P, P, P),
     "dotnet_sslstream":      (F, P, P, P),
@@ -255,6 +255,8 @@ def scenario_config(base, scenario, proxy, fetch_proxy):
             rule["redirect"] = proxy
         if scenario in NEEDS_PROXY:
             rule["real_chain"] = scenario == "proxy+real_chain"
+        if package == UNITY and scenario == "proxy":
+            rule["trust_proxy_ca"] = True
         cfg["packages"][package] = rule
     return cfg
 
