@@ -89,10 +89,11 @@ normal: the app does not ship that library. Every line is explained in
 
 ## Status
 
-**v0.2.0, pre-release (2026-11-12).** Verified on Android 11 (APatch + Zygisk Next) and Android 16
-(KernelSU + Zygisk Next). The proxy redirect and the redesigned settings page have run on the
+**v0.3.0, pre-release (2026-12-23).** Verified on Android 11 (APatch + Zygisk Next). The last version
+that ran on Android 16 (KernelSU + Zygisk Next) was 0.1.0, so everything added since has run on the
 Android 11 device only. Android 12 to 15 and Magisk as a host are untested. The full record is in
-[docs/android-versions.md](docs/android-versions.md).
+[docs/android-versions.md](docs/android-versions.md), and what still waits for a phone is listed in
+[docs/device-matrix.md](docs/device-matrix.md#pending-checks).
 
 ## Documentation
 

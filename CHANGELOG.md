@@ -3,38 +3,46 @@
 All notable changes to pinning-haters are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the module's `module.prop`.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-23
+
+"Verified on Android 11" below means the Redmi K20 (APatch + Zygisk Next). What has only run on the host
+is listed under "Pending checks" in `docs/device-matrix.md`.
 
 ### Added
 
 - Cronet in minified apps and the Cronet that Google Play Services brings: public-key pins are dropped
   in the native library (`cronet` is no longer only a marker), where a shrinker cannot hide them, and
   `chromium` also patches the verifier where the shrinker folded two methods into one. Tested on the
-  host with the published files of Cronet 114 to 160; not yet seen on a device.
+  host with the published files of Cronet 114 to 160. The native pin method is verified on Android 11 with
+  a bundled Cronet 119 and the Java patches off; the one from Play Services is not yet seen on a device.
 - `xamarin_mono` is no longer only a marker: Xamarin.Android apps from before .NET 6 that do TLS with
   Mono's own BoringSSL accept the proxy, also when they pin in C#. Tested on the host with stand-in
   libraries; not yet seen on a device.
 - `rust_tls` is no longer only a marker: Rust apps that trust the public root list compiled into their
   library (`webpki-roots`, `webpki-root-certs`) accept the proxy, because its CA takes the place of one
   little-used entry; apps that use `rustls-platform-verifier` have its Java check patched. Tested on the
-  host with TLS handshakes and on published Android libraries; not yet seen on a device.
+  host with TLS handshakes and on published Android libraries. The root list is verified on Android 11
+  (test app check `rust_roots`; it needs `real_chain`, on by default); the platform verifier is not yet
+  seen on a device.
 - `bundled_tls` covers mbedTLS and wolfSSL when the app ships them as libraries of their own. Tested
   with TLS 1.2 and 1.3 handshakes on the host (mbedTLS 2.28 to 4.3, wolfSSL 4.8 to 5.9); not yet seen
   on a device.
 - `real_chain` covers OpenSSL linked into the app's own library, so a pin check in the same library
   (libcurl's, or the app's own) sees the real server's certificates. Tested with TLS handshakes on the
-  host (1.1.1 to 4.1); not yet seen on a device. New test app check: `static_openssl_pins`.
+  host (1.1.1 to 4.1) and verified on Android 11 with 3.5.10 and 4.1.1. New test app check:
+  `static_openssl_pins`.
 - `real_chain` covers a WebView: `WebView.getCertificate()` and the certificate in `onReceivedSslError`
-  are the real server's. Tested on the host; not yet seen on a device. New test app check:
-  `webview_certificate`.
+  are the real server's. Verified on Android 11. New test app check: `webview_certificate`.
 - `real_chain` covers a Conscrypt the app bundles or Play services installs. Tested with TLS handshakes
-  on a desktop Java VM (2.5.2 and 2.10.0) and on the Android libraries of 2.5.2 to 2.10.0; not yet seen
-  on a device.
-- `static_openssl` covers OpenSSL 4.x. Tested on the host with builds of 4.0.4 and 4.1.1; not yet seen
-  on a device.
+  on a desktop Java VM (2.5.2 and 2.10.0) and on the Android libraries of 2.5.2 to 2.10.0. The bundled
+  one is verified on Android 11 (new test app checks `bundled_conscrypt` and `bundled_conscrypt_pins`);
+  the one from Play services is not yet seen on a device.
+- `static_openssl` covers OpenSSL 4.x. Tested on the host with builds of 4.0.4 and 4.1.1, and verified on
+  Android 11 with 4.1.1.
 - Unity's `UnityWebRequest` accepts the proxy without the CA mount: its trust check goes through a
   function table inside `libunity.so`, which is found by its shape at the first connection. The layout
-  was read in Unity 2021.3 to 6000.7; not yet seen on a device.
+  was read in Unity 2021.3 to 6000.7. Verified on Android 11 with Unity 6000.7 and the proxy's CA absent
+  from the phone's system store; in a 2021.3 game the table is found and changed as well.
 - `http_engine` surface: apps that use Android's own Cronet (`android.net.http.HttpEngine`, Android 14
   and later) accept the proxy, with their public-key pins ignored. The proxy's CA is taken from the
   proxy or from the user certificates and added to the trust store Cronet keeps for tests. Tested on
@@ -93,11 +101,11 @@ All notable changes to pinning-haters are recorded here. The format follows
   pinned request fails with the surface off and passes with it on); a Unity 2021.3 game is patched
   and keeps running.
 - `packages.<pkg>.trust_proxy_ca` (automatic): for stacks that read the system CA files themselves
-  (Unity, Go), the proxy's CA joins the system CA folders as that app sees them, through a `tmpfs` in
+  (Go, some Rust), the proxy's CA joins the system CA folders as that app sees them, through a `tmpfs` in
   its own mount namespace, before any app code runs. The CA is read from the proxy itself, so there
-  is nothing to install. On by default when the app ships `libunity.so` or `libgojni.so`. Verified on
-  Android 11 with the proxy CA removed from the system folder: a Unity game's `Curl error 60`
-  disappears. WebUI setting per app.
+  is nothing to install. On by default only when the app ships `libgojni.so`, because the mount shows in
+  the app's own list of mounts. Unity games do not need it; if one still refuses the proxy, the log says
+  to set it. Verified on Android 11 with the proxy CA removed from the system folder. WebUI setting per app.
 - `hide.self_remap` also re-maps the Zygisk host's own library (the library under `/data/adb/` that
   calls into the module; other modules' libraries are left alone) into anonymous memory. On Zygisk Next, `libzygisk.so` stayed mapped by path in every
   targeted process, and that alone was enough for an anti-cheat to end the app about 25 s after
@@ -144,6 +152,7 @@ All notable changes to pinning-haters are recorded here. The format follows
 
 ### Fixed
 
+- `tools/device_test.sh maps` printed a shell error instead of the mappings.
 - `static_boringssl` took an unrelated pointer for the certificate check in libraries with a BoringSSL
   that predates its method table, and reported them as reached. Such a library is now refused.
 

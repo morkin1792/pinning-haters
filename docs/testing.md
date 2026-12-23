@@ -123,7 +123,7 @@ NeoZygisk is API-compatible with ZygiskNext for our purposes and may substitute 
 
 | | Magisk | KernelSU + ZygiskNext | APatch + Zygisk |
 |---|---|---|---|
-| Android 11 (API 30) | pending | pending | **passed 2026-10-25** (Redmi K20, APatch + Zygisk Next; test app through Burp, all expected verdicts, `exec_bytes PASS`, dexopt survival, WebUI read/write/log viewer in the APatch manager, HTTP Toolkit SSL Pinning Demo 5/5 pinned surfaces flipped through Burp, WebView against an untrusted root passes with no CA) |
+| Android 11 (API 30) | pending | pending | **passed 2026-10-25** (Redmi K20, APatch + Zygisk Next; test app through Burp, all expected verdicts, `exec_bytes PASS`, dexopt survival, WebUI read/write/log viewer in the APatch manager, HTTP Toolkit SSL Pinning Demo 5/5 pinned surfaces flipped through Burp, WebView against an untrusted root passes with no CA); **v0.3.0 passed 2026-12-23** (same phone, [full matrix](device-matrix.md#results), `exec_bytes PASS` over 283 mappings) |
 | Android 12 (API 31) | pending | pending | pending |
 | Android 13 (API 33) | pending | pending | pending |
 | Android 14 (API 34) | pending | pending | pending |

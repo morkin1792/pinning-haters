@@ -79,7 +79,7 @@ release, so the module's own releases stay the default download. The APK files a
 | `dart_post_handshake`, `dart_bad_cert_callback` | Flutter: pinning written in Dart, both recipes |
 | `unity_system_trust`, `unity_cert_handler` | Unity's `UnityWebRequest`: trust from the system CA folder, and a C# `CertificateHandler` pin |
 | `dotnet_system_trust`, `dotnet_callback`, `dotnet_sslstream`, `dotnet_servicepoint` | .NET's own networking in a Unity game, with each kind of validation callback |
-| `unity_ca_mounted` | not a request: whether `trust_proxy_ca` really mounted the proxy's CA for the game. `unity_system_trust` alone passes either way when the phone's system store already holds that CA |
+| `unity_ca_mounted` | not a request: whether `trust_proxy_ca` mounted the proxy's CA for the game. The matrix asks for the mount in the `proxy` column only; the FAIL in the others shows that a game which did not ask has a clean mount list |
 | `csharp_tls_bouncycastle` | TLS written in C# (BouncyCastle, as some Unity HTTP plugins ship it) with a pin in `NotifyServerCertificate` |
 
 ## Pending checks
@@ -93,7 +93,6 @@ named app) settles.
 | `real_chain`, the redirect and the client-certificate export on KernelSU and Magisk | The companion writes into the app's memory and runs `iptables`; whether those root managers' SELinux domains allow both is unverified. |
 | Static BoringSSL real chain on other engines | Verified on Flutter 3.50.3 and one older engine. The session layout is discovered at run time and refused when it does not match. |
 | Cronet from Google Play Services | Both patches fit the files of version 160 on the host: its Java verifier and the native pin method. Never run on a phone; the test phone's Play Services did not have the module. |
-| Cronet pins without the Java patch | The native pin method is found in the libraries of Cronet 114 to 160. Never run on a phone. Check: `cronet_pins` with `"surfaces": {"java_dex": false}` and the proxy CA in the system store. |
 | The relay on Android 17 | Android 17 asks for a [permission before an app reaches the local network](https://developer.android.com/privacy-and-security/local-network-permission). The redirected app dials the real server and the firewall sends it to a loopback address, so the check should not see a local one, but nobody has run it. `"relay": false` is the way round. |
 | The relay on KernelSU and Magisk | The companion must be allowed to listen on a loopback address and to connect out in that root manager's SELinux domain. When it cannot listen, the launch log says `(no relay)` and the traffic goes straight to the proxy as before. |
 | A relocated OkHttp with a certificate transparency interceptor | The interceptor patch needs OkHttp's own `Interceptor.Chain` name; with a relocated one it reports `no_callee`. The other half of that surface does not depend on it. |
@@ -105,22 +104,19 @@ named app) settles.
 | OkHttp 5.x | The rows and the message anchor match 5.x names in the fixture; no 5.x app tested. |
 | Android 16 and 17 certificate transparency | The wrap overrides the rejection and the real chain carries real embedded SCTs; not seen on 16/17. |
 | `unity_il2cpp`, C# TLS in a real game | Verified with the fixture. One game with such a library is patched and keeps running, but its own C# TLS client was not seen connecting. |
-| `unity_il2cpp` on other Unity versions | Verified with Unity 6000.7 (fixture) and 2021.3 (a game). The patch relies on `MethodInfo.methodPointer` being the first field and on libunity invoking `ValidateCertificateNative` through it. The 2021.3 game was patched and kept running; whether it pins through a handler is unknown. |
-| `UnityWebRequest` without `trust_proxy_ca` | The table it verifies through is found by its shape. Its layout was read in the libraries of Unity 2021.3, 6000.0, 6000.3 and 6000.7, and the search passes on the host against made-up memory. Never run on a phone. Check: `unity_system_trust` with the proxy CA out of the system store and `"trust_proxy_ca": false`. If it passes, `libunity.so` leaves the automatic list of `trust_proxy_ca`. |
+| `unity_il2cpp` on other Unity versions | Verified with Unity 6000.7 (fixture) and 2021.3 (a game). The patch relies on `MethodInfo.methodPointer` being the first field and on libunity invoking `ValidateCertificateNative` through it. The 2021.3 game was patched and kept running; whether it pins through a handler is unknown. The table `UnityWebRequest` verifies through was found on the phone in both; that its requests then accept a proxy missing from the system store was seen with 6000.7 only. If a game refuses, set `trust_proxy_ca` for it. |
 | `trust_proxy_ca` on Android 14+ (CA folder inside the Conscrypt APEX) and on KernelSU/Magisk | Verified on Android 11, APatch: the APEX folder does not exist there, and the mount and relabel ran in APatch's root domain. |
 | `http_engine` (Android 14+) | The pin entry is found in the libraries of the Android 14, 15, 16 and 17 images, and the JNI part passes on a desktop Java VM against stand-ins for both class layouts. Never run on a phone. Check: `http_engine_pins`, on 17 above all, where the system loads the library before the module runs. |
 | Encrypted client hello (Android 17) | The import exists on the Android 17 image and not on 16 and earlier. Never run on a phone. |
-| `real_chain` for OpenSSL linked into the app's library | Passes on the host with OpenSSL 1.1.1 to 4.1. Never run on a phone. Check: `static_openssl_pins`. |
-| `real_chain` for WebView | The import exists on the API 30 to 36 images, and the replacement passes on the host. That Chromium's own check never runs on the main thread was read in its source. Never run on a phone. Check: `webview_certificate`, with `webview` still passing. |
-| Rust (rustls) | With its compiled-in root list, three generations of clients accept the test proxy on the host, and the lists are found in three published arm64 SDKs. `rustls-platform-verifier` patches correctly in its three published versions. No app using either was run on a phone. |
+| Rust through `rustls-platform-verifier` | Its Java check patches correctly in its three published versions. No app using it was run on a phone. A root list compiled into the library is verified (`rust_roots`). |
 | TLS written in Java or Kotlin, libcurl's pin | BouncyCastle and Ktor patch correctly in the fixture and in the published libraries, minified Ktor included. No app or test app using them was run on a phone. |
 
 ## Results
 
-## Redmi K20, Android 11 (API 30), APatch + Zygisk Next, 2026-12-22
+### Redmi K20, Android 11 (API 30), APatch + Zygisk Next, v0.3.0, 2026-12-23
 
 Direct internet from the phone: yes. Proxy: Burp, reached through the relay. Real chains fetched directly.
-The same table came out before the relay existed, with the traffic sent straight to the listener.
+Test app with OpenSSL 3.5.10.
 
 | check | untargeted | targeted | proxy | proxy+real_chain |
 |---|---|---|---|---|
@@ -131,30 +127,46 @@ The same table came out before the relay existed, with the traffic sent straight
 | `untrusted_chain` | FAIL | PASS | PASS | PASS |
 | `post_handshake_digest` | FAIL | PASS | FAIL | PASS |
 | `static_openssl` | FAIL | PASS | PASS | PASS |
+| `static_openssl_pins` | FAIL | PASS | FAIL | PASS |
 | `dynamic_openssl` | FAIL | PASS | FAIL | PASS |
+| `bundled_conscrypt` | FAIL | PASS | PASS | PASS |
+| `bundled_conscrypt_pins` | FAIL | PASS | FAIL | PASS |
+| `rust_roots` | PASS | PASS | FAIL | PASS |
 | `cronet_pins` | FAIL | PASS | PASS | PASS |
+| `http_engine_pins` | SKIP | SKIP | SKIP | SKIP |
 | `client_cert` | PASS | PASS | PASS | PASS |
 | `client_cert_keystore` | PASS | PASS | PASS | PASS |
 | `webview` | FAIL | PASS | PASS | PASS |
+| `webview_certificate` | PASS | PASS | FAIL | PASS |
 | `dart_post_handshake` | PASS | PASS | FAIL | PASS |
 | `dart_bad_cert_callback` | PASS | PASS | PASS | PASS |
 | `unity_system_trust` | PASS | PASS | PASS | PASS |
 | `unity_cert_handler` | FAIL | PASS | PASS | PASS |
-| `unity_ca_mounted` | FAIL | PASS | PASS | PASS |
+| `unity_ca_mounted` | FAIL | FAIL | PASS | FAIL |
 | `dotnet_system_trust` | PASS | PASS | PASS | PASS |
 | `dotnet_callback` | FAIL | PASS | PASS | PASS |
 | `dotnet_sslstream` | FAIL | PASS | PASS | PASS |
 | `dotnet_servicepoint` | FAIL | PASS | PASS | PASS |
 | `csharp_tls_bouncycastle` | FAIL | PASS | PASS | PASS |
 
-Every cell matches the expectation. The three FAILs in `proxy` that `proxy+real_chain` turns into
-PASS are hand-written pin checks seeing the proxy's certificates.
+Every cell that ran matches the expectation. In `proxy`, where `real_chain` is off, the FAILs that
+`proxy+real_chain` turns into PASS are checks that look at the certificate themselves: pins written by
+hand, `webview_certificate`, and `rust_roots`, which needs the proxy's CA that `real_chain` fetches.
 
-Seen separately on this phone: untargeted through the proxy, `cronet_pins` FAILs with
-`ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN` and the trust checks FAIL; with DEX patching off,
-`okhttp_real_pins` passes on the real chain alone. With the proxy's CA hidden from the system store,
-the Unity and .NET checks still pass; without the mount as well, only `unity_system_trust` fails, so with this build Unity's own `UnityWebRequest` needed `trust_proxy_ca`.
+The development build just before the release gave the same table with OpenSSL 4.1.1 in the test app and
+with the minified test app (`MINIFY=1`). The only difference to v0.3.0 was `unity_ca_mounted`, because
+Unity still got the mount by itself.
 
-Also verified here by hand: the minified build of the test app (`MINIFY=1`) passes `okhttp_pinner`
-through the string anchor; a request to a `redirect_ports` port reaches the proxy; the exported
-client key equals the fixture's key; the WebUI shows, loads and saves every per-app field.
+Seen separately on this phone:
+
+- **Unity with the proxy's CA hidden from the system store** (v0.3.0): with the defaults all seven request
+  checks pass and there is no mount. With `foreign_runtime` off all seven fail. With `foreign_runtime` off
+  and `trust_proxy_ca` on, the two system-trust checks pass and the five pin checks fail.
+- **Cronet pins without the Java patches** (development build): `cronet_pins` passes with `java_dex` off,
+  through the native pin method, and fails with `bundled_tls` off as well.
+- **Not targeted, through the proxy**: `cronet_pins` fails with `ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN` and the
+  trust checks fail. With DEX patching off, `okhttp_real_pins` passes on the real chain alone.
+- **Executable code** (v0.3.0): 283 executable mappings of the test app identical to disk.
+
+Verified by hand on 2026-12-22: a request to a `redirect_ports` port reaches the proxy; the exported client
+key equals the fixture's key; the WebUI shows, loads and saves every per-app field.
