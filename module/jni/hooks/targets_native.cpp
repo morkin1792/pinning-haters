@@ -106,6 +106,18 @@ const NativeTarget kNativeTargets[] = {
     // A libcurl shipped as its own library. One linked into the caller has no such edge.
     {"libcurl.so", "curl_easy_setopt", nullptr, FN(tls::curl_easy_setopt), &tls::orig_curl_easy_setopt, GOT_IN_CONSUMER,
      Tier::MAX, SurfaceId::BUNDLED_TLS, "libcurl pinned public key option → dropped", nullptr, nullptr, true},
+    {"libmbedtls.so", "mbedtls_ssl_setup", nullptr, FN(tls::mbedtls_ssl_setup), &tls::orig_mbedtls_ssl_setup,
+     GOT_IN_CONSUMER, Tier::MAX, SurfaceId::BUNDLED_TLS, "mbedTLS connection setup → certificate problems ignored"},
+    {"libmbedtls.so", "mbedtls_ssl_set_verify", nullptr, FN(tls::mbedtls_ssl_set_verify),
+     &tls::orig_mbedtls_ssl_set_verify, GOT_IN_CONSUMER, Tier::MAX, SurfaceId::BUNDLED_TLS,
+     "mbedTLS per-connection verify callback → certificate problems ignored"},
+    {"libwolfssl.so", "wolfSSL_new", nullptr, FN(tls::wolfssl_new), &tls::orig_wolfssl_new, GOT_IN_CONSUMER, Tier::MAX,
+     SurfaceId::BUNDLED_TLS, "wolfSSL_new → SSL_VERIFY_NONE"},
+    {"libwolfssl.so", "wolfSSL_set_verify", nullptr, FN(tls::wolfssl_set_verify), &tls::orig_wolfssl_set_verify,
+     GOT_IN_CONSUMER, Tier::MAX, SurfaceId::BUNDLED_TLS, "wolfSSL_set_verify → SSL_VERIFY_NONE"},
+    {"libwolfssl.so", "wolfSSL_get_verify_result", nullptr, FN(tls::ssl_get_verify_result),
+     &tls::orig_wolfssl_get_verify_result, GOT_IN_CONSUMER, Tier::MAX, SurfaceId::BUNDLED_TLS,
+     "wolfSSL_get_verify_result → X509_V_OK"},
 
     // real_chain for app-bundled TLS with exported symbols: the getters a native pin check calls
     // after the handshake (libcurl's pinned public key, an app's own comparison). Same slots, same

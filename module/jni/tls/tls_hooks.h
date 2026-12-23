@@ -87,4 +87,16 @@ int x509_verify_cert(void* store_ctx);
 // hooks above reaches it. The option that turns it on is dropped instead.
 int curl_easy_setopt(void* handle, int option, void* value);
 
+// --- mbedTLS and wolfSSL shipped as shared libraries, on the call every connection starts with. ---
+using mbedtls_verify_cb = int (*)(void* arg, void* crt, int depth, uint32_t* flags);
+extern void* orig_mbedtls_ssl_setup;
+extern void* orig_mbedtls_ssl_set_verify;
+extern void* orig_wolfssl_new;
+extern void* orig_wolfssl_set_verify;
+extern void* orig_wolfssl_get_verify_result;
+int mbedtls_ssl_setup(void* ssl, void* conf);
+void mbedtls_ssl_set_verify(void* ssl, mbedtls_verify_cb cb, void* arg);
+void* wolfssl_new(void* ctx);
+void wolfssl_set_verify(void* ssl, int mode, verify_cb cb);
+
 }  // namespace ph::tls

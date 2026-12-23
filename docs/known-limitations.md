@@ -120,6 +120,9 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
 - **libcurl `CURLOPT_PINNEDPUBLICKEY`** is dropped where the app sets it, when libcurl is a shared
   library and its caller another one. With libcurl linked into its caller there is no import to
   rewrite and curl still compares the key itself; that needs an inline hook (`balanced`, not shipped).
+- **mbedTLS and wolfSSL.** Covered when the app ships them as libraries of their own. Linked into the
+  app's library there is no import to rewrite. A pin the app compares by hand after the handshake
+  (`mbedtls_ssl_get_peer_cert`, `wolfSSL_get_peer_certificate`) still sees the proxy's certificate.
 - **TLS written in Java or Kotlin.** BouncyCastle is found by a method name and a type of the library,
   so a build that minified those names is not found (Ktor is, by its error message). For both, the
   app's own check does not run, unlike with Android's TLS; code that waits for its own check to have

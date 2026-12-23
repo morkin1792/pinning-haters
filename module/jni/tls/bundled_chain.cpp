@@ -6,7 +6,6 @@
 // GNU General Public License as published by the Free Software Foundation, either version 3 of the
 // License, or (at your option) any later version. This program is distributed WITHOUT ANY WARRANTY;
 // see <https://www.gnu.org/licenses/> for details.
-#include <dlfcn.h>
 #include <arpa/inet.h>
 #include <pthread.h>
 
@@ -62,11 +61,6 @@ pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 std::vector<Provider*>* g_providers = nullptr;                                       // tiny; never shrinks
 std::map<std::pair<const RealChain*, const Provider*>, Objects>* g_objects = nullptr;  // immortal
 
-bool library_of(const void* addr, got::Library* out) {
-    Dl_info info{};
-    return dladdr(addr, &info) && info.dli_fname && got::find_library(info.dli_fname, out);
-}
-
 template <typename F>
 void export_of(const got::Library& lib, const char* a, const char* b, F* out) {
     uintptr_t p = got::find_export(lib, a);
@@ -78,7 +72,7 @@ void export_of(const got::Library& lib, const char* a, const char* b, F* out) {
 // inside the app's libssl.
 const Provider* provider_for(void* getter) {
     got::Library ssl;
-    if (!library_of(getter, &ssl)) return nullptr;
+    if (!got::library_of(getter, &ssl)) return nullptr;
     if (!g_providers) g_providers = new std::vector<Provider*>();
     for (const Provider* p : *g_providers)
         if (p->ssl_bias == ssl.bias) return p->d2i_x509 ? p : nullptr;
@@ -89,7 +83,7 @@ const Provider* provider_for(void* getter) {
     export_of(ssl, "SSL_get_fd", nullptr, &p->get_fd);
     // libcrypto is whichever library libssl takes X509_free from; one library when they are merged.
     got::Library crypto = ssl;
-    if (void** slot = got::find_slot(ssl, "X509_free"); slot && *slot) library_of(*slot, &crypto);
+    if (void** slot = got::find_slot(ssl, "X509_free"); slot && *slot) got::library_of(*slot, &crypto);
     export_of(crypto, "X509_free", nullptr, &p->x509_free);
     export_of(crypto, "OPENSSL_sk_new_null", "sk_new_null", &p->sk_new_null);
     export_of(crypto, "OPENSSL_sk_push", "sk_push", &p->sk_push);

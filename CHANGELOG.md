@@ -7,6 +7,9 @@ All notable changes to pinning-haters are recorded here. The format follows
 
 ### Added
 
+- `bundled_tls` covers mbedTLS and wolfSSL when the app ships them as libraries of their own. Tested
+  with TLS 1.2 and 1.3 handshakes on the host (mbedTLS 2.28 to 4.3, wolfSSL 4.8 to 5.9); not yet seen
+  on a device.
 - `real_chain` covers a Conscrypt the app bundles or Play services installs. Tested with TLS handshakes
   on a desktop Java VM (2.5.2 and 2.10.0) and on the Android libraries of 2.5.2 to 2.10.0; not yet seen
   on a device.

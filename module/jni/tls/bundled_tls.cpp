@@ -8,6 +8,7 @@
 // see <https://www.gnu.org/licenses/> for details.
 #include "tls_hooks.h"
 
+#include "../got/got_hook.h"
 #include "../log/log.h"
 
 // App-bundled BoringSSL/OpenSSL. These replace verification outright: unlike conscrypt there is no
@@ -24,10 +25,27 @@ void* orig_ssl_ctx_set_cert_verify_callback = nullptr;
 void* orig_ssl_get_verify_result = nullptr;
 void* orig_x509_verify_cert = nullptr;
 void* orig_curl_easy_setopt = nullptr;
+void* orig_mbedtls_ssl_setup = nullptr;
+void* orig_mbedtls_ssl_set_verify = nullptr;
+void* orig_wolfssl_new = nullptr;
+void* orig_wolfssl_set_verify = nullptr;
+void* orig_wolfssl_get_verify_result = nullptr;
 
 namespace {
 ssl_verify_result_t always_ok(void*, uint8_t*) { return ssl_verify_ok; }
 int always_one(void*, void*) { return 1; }
+
+// Called for each certificate of the chain with the problems found so far; the ones left over decide.
+int mbedtls_no_problem(void*, void*, int, uint32_t* flags) {
+    *flags = 0;
+    return 0;
+}
+
+// Another export of the library `original` lives in: the app may not import it.
+uintptr_t sibling(void* original, const char* name) {
+    got::Library lib;
+    return got::library_of(original, &lib) ? got::find_export(lib, name) : 0;
+}
 
 // curl/curl.h; option numbers are part of libcurl's ABI and never change.
 constexpr int CURLOPT_PINNEDPUBLICKEY = 10230;
@@ -68,6 +86,38 @@ int curl_easy_setopt(void* handle, int option, void* value) {
         return 0;  // CURLE_OK
     }
     return reinterpret_cast<int (*)(void*, int, void*)>(orig_curl_easy_setopt)(handle, option, value);
+}
+
+// Binds a finished configuration to a connection, so the verify callback set here is the last word,
+// whether the app set a stricter mode, a callback of its own (a pin) or nothing. The "no
+// verification" mode is not enough: mbedTLS 3.6.0 ignores it in TLS 1.3.
+int mbedtls_ssl_setup(void* ssl, void* conf) {
+    static const auto conf_verify = reinterpret_cast<void (*)(void*, mbedtls_verify_cb, void*)>(
+        sibling(orig_mbedtls_ssl_setup, "mbedtls_ssl_conf_verify"));
+    if (conf && conf_verify) {
+        PH_LOGD("[bundled_tls] mbedtls_ssl_setup → certificate problems ignored");
+        conf_verify(conf, mbedtls_no_problem, nullptr);
+    }
+    return reinterpret_cast<int (*)(void*, void*)>(orig_mbedtls_ssl_setup)(ssl, conf);
+}
+void mbedtls_ssl_set_verify(void* ssl, mbedtls_verify_cb, void*) {
+    reinterpret_cast<void (*)(void*, mbedtls_verify_cb, void*)>(orig_mbedtls_ssl_set_verify)(ssl, mbedtls_no_problem, nullptr);
+}
+
+// A connection copies its context's settings here; wolfSSL verifies by default, so an app that never
+// asks for it is covered too. This mode also turns the host name check off.
+void* wolfssl_new(void* ctx) {
+    static const auto set_verify =
+        reinterpret_cast<void (*)(void*, int, verify_cb)>(sibling(orig_wolfssl_new, "wolfSSL_set_verify"));
+    void* ssl = reinterpret_cast<void* (*)(void*)>(orig_wolfssl_new)(ctx);
+    if (ssl && set_verify) {
+        PH_LOGD("[bundled_tls] wolfSSL_new → SSL_VERIFY_NONE");
+        set_verify(ssl, SSL_VERIFY_NONE, nullptr);
+    }
+    return ssl;
+}
+void wolfssl_set_verify(void* ssl, int, verify_cb) {
+    reinterpret_cast<void (*)(void*, int, verify_cb)>(orig_wolfssl_set_verify)(ssl, SSL_VERIFY_NONE, nullptr);
 }
 
 }  // namespace ph::tls

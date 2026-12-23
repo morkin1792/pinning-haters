@@ -123,6 +123,5 @@ the device, beyond what is already covered or listed above:
 
 - Real chain for WebView and Cronet (today they connect, and code that inspects the certificate
   still sees the proxy's).
-- Verification overrides for mbedTLS and wolfSSL where the app links them as shared libraries.
 - A check for KernelSU's per-app "unmount modules" setting, next to the APatch and Magisk lists the
   WebUI already reads.

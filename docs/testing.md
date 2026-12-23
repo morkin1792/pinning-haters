@@ -77,6 +77,13 @@ What runs, in order:
    `tls/conscrypt_chain.cpp`; the session must show the chain a stand-in for the companion returns, and
    the served one when that has none. The runner passes `tools/reference-libs/conscrypt/*.jar`
    (gitignored): `conscrypt-openjdk-uber` 2.5.2 and 2.10.0, which CI downloads from Maven Central.
+11. `tests/native_tls/run.sh`: a client on shared mbedTLS and one on shared wolfSSL connect to a local
+   server with a certificate signed by nobody they trust, for another host name, over TLS 1.2 and 1.3,
+   with no pin, a pin callback in the configuration and one on the connection. All are refused without
+   the hooks and accepted with them. The runner uses the packages of the system (`libmbedtls-dev`,
+   `libwolfssl-dev`; CI installs them) and any install prefix under `tools/reference-libs/native-tls/`
+   (gitignored). Run by hand on mbedTLS 2.28.8, 2.28.10, 3.6.0, 3.6.5 and 4.3.0 and on wolfSSL 4.8.1,
+   5.6.6, 5.9.1 and 5.9.6.
 
 `ALL HOST TESTS PASSED` is the success line. CI runs this and the contract check in
 `.github/workflows/contract.yml` on every push.

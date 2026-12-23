@@ -8,6 +8,7 @@
 // see <https://www.gnu.org/licenses/> for details.
 #include "got_hook.h"
 
+#include <dlfcn.h>
 #include <elf.h>
 #include <pthread.h>
 #include <stddef.h>
@@ -273,6 +274,11 @@ size_t find_slots(const Library& lib, const char* symbol, void*** out, size_t ma
 void** find_slot(const Library& lib, const char* symbol) {
     void** slot = nullptr;
     return find_slots(lib, symbol, &slot, 1) ? slot : nullptr;
+}
+
+bool library_of(const void* addr, Library* out) {
+    Dl_info info{};
+    return dladdr(addr, &info) && info.dli_fname && find_library(info.dli_fname, out);
 }
 
 bool has_edge(const char* library, const char* symbol) {

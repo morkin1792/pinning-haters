@@ -166,7 +166,7 @@ The complete schema is `examples/config.example.json`:
 | `relax_hostname_verification` | bool | `false` | Also neutralise hostname verifiers: every class in the app's code that implements `HostnameVerifier.verify(String, SSLSession)`, whatever it is called (OkHttp's, Apache's, the app's own), plus the internal forms of OkHttp and of an app-bundled Apache `AbstractVerifier`. Not `HttpsURLConnection`'s default verifier, which is bootclasspath. Hostname verification is not pinning; a proxy presenting a certificate for the right host does not need this. |
 | `surfaces.platform_tls` | bool | `true` | The conscrypt `custom_verify` wrap. |
 | `surfaces.java_dex` | bool | `true` | DEX patching at verification time. `okhttp_pinner` and `hostname_verifier` depend on it. |
-| `surfaces.bundled_tls` | bool | `true` | TLS that is not Android's `javax.net.ssl`: GOT hooks for app-shipped `libssl`/`libcrypto` consumers and for libcurl's pin, the Flutter `libflutter.so` pointer swap, Android's own `HttpEngine`, and BouncyCastle and Ktor (these two also need `java_dex`). |
+| `surfaces.bundled_tls` | bool | `true` | TLS that is not Android's `javax.net.ssl`: GOT hooks for app-shipped `libssl`/`libcrypto`, `libmbedtls` and `libwolfssl` consumers and for libcurl's pin, the Flutter `libflutter.so` pointer swap, Android's own `HttpEngine`, and BouncyCastle and Ktor (these two also need `java_dex`). |
 | `surfaces.foreign_runtime` | bool | `true` | Runtimes that are not Java: Unity (`unity_il2cpp`: `UnityWebRequest`'s trust check, every `CertificateHandler`, .NET TLS connection and BouncyCastle TLS client accepts). Mono has no backend yet. Flutter pin plugins are Java and live under `java_dex`. |
 | `aot.evict_oat` | bool | `true` | The companion deletes the package's oat artifacts before replying. Required for the DEX path to work across `bg-dexopt`; see [known-limitations.md](known-limitations.md) for the startup cost. |
 | `aot.stat_hook_fallback` | bool | `true` | In-process GOT hooks on the `stat`/`open`/`access` imports of ART's libraries return `ENOENT` for oat artifacts under `/data`. Covers read-only paths, unusual layouts and DEX opened mid-run. |
@@ -357,7 +357,7 @@ What each stack gets:
 | Conscrypt bundled by the app, or installed by Play services | real chain; tested on a desktop Java VM, not yet seen on a device |
 | WebView, Cronet | not yet: Chromium reads the chain in its own code; the `chromium` patch still makes them connect |
 | OpenSSL/BoringSSL the app ships as shared libraries (`libssl.so` next to libcurl, gRPC or the app's own code): the certificate getters a native pin check calls, `SSL_get_peer_certificate`, `SSL_get1_peer_certificate`, `SSL_get0_peer_certificate`, `SSL_get_peer_cert_chain`, `SSL_get0_verified_chain` | real chain, as X509 objects parsed by the bundled library's own `d2i_X509` |
-| TLS linked statically into the app's library (OpenSSL, or BoringSSL used through its custom-verify API), Go, Rust, Unity, Mono | not yet; the existing overrides still apply where they exist |
+| TLS linked statically into the app's library (OpenSSL, or BoringSSL used through its custom-verify API), mbedTLS, wolfSSL, Go, Rust, Unity, Mono | not yet; the existing overrides still apply where they exist |
 
 The fetch is the feature's one cost: the phone connects to each server itself, outside the
 interception proxy, and the server sees that connection. `real_chain_proxy` sends the fetch through a

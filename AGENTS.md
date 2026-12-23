@@ -1422,6 +1422,20 @@ method is, `tls/jni_table.cpp`. Decisions:
 - **One replacement function per copy**, four in all: the native method receives nothing that tells which
   library it belongs to, and two copies in one process are normal (the app's and an SDK's).
 
+### mbedTLS and wolfSSL: hook the call that starts a connection (2026-12-22)
+
+Both verify by default, so an app that never touches a verify function still refuses the proxy. The rows
+sit on the call no app can skip: `mbedtls_ssl_setup` and `wolfSSL_new`. The setting is then made through
+the library's own setter, looked up in the export table of the library the original lives in, because the
+app may not import it; no struct is read or written.
+
+- **mbedTLS gets a verify callback that clears the flags, not `MBEDTLS_SSL_VERIFY_NONE`.** 3.6.0 ignores
+  the mode, and the callback set per connection, in TLS 1.3 (`ssl_tls13_generic.c`; its changelog calls
+  it a regression). The callback in the configuration works in every version tried, and
+  `mbedtls_ssl_get_verify_result` reads 0 as well.
+- **wolfSSL gets `SSL_VERIFY_NONE`**, which also switches its host name check off. A build with the
+  optional `WOLFSSL_CHAIN_VERIFY_CB` asks that callback regardless; not covered, none seen.
+
 ### Minified OkHttp is found by its failure message (2026-12-18)
 
 OkHttp ships no rule that keeps its class names, so a release build with R8 renames

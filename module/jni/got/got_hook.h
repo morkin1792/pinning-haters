@@ -34,6 +34,8 @@ bool find_library(const char* name, Library* out);
 // Address of the import slot for `symbol`, or nullptr when no edge exists (same-library call,
 // -Bsymbolic, data import, or simply not imported).
 void** find_slot(const Library& lib, const char* symbol);
+// The library an address belongs to.
+bool library_of(const void* addr, Library* out);
 // All of them: the PLT slot first, then .rela.dyn GLOB_DAT/ABS64 slots holding the same symbol.
 size_t find_slots(const Library& lib, const char* symbol, void*** out, size_t max);
 bool has_edge(const char* library, const char* symbol);
