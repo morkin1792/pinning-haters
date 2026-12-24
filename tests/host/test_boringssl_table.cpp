@@ -20,9 +20,11 @@
 #include "tls/chain_swap.h"
 #include "tls/conscrypt_chain.h"
 #include "tls/http_engine.h"
+#include "tls/mbedtls_static.h"
 #include "tls/openssl_table.h"
 #include "tls/peer_chain.h"
 #include "tls/rust_roots.h"
+#include "tls/rust_verifier.h"
 #include "tls/tls_hooks.h"
 
 using namespace ph;
@@ -267,6 +269,7 @@ static int locate_in_file(const char* path, Expect expect) {
     lib.phdr = ph;
     lib.phnum = eh->e_phnum;
     snprintf(lib.path, sizeof(lib.path), "%s", path);
+    CHECK(mbedtls_static::install(lib) == PatternResult::ABSENT);
     if (expect == Expect::RUST) {
         // How many places in the relocated data point into the CA; each has its length next to it.
         const auto uses = [&](const std::string& ca) {
@@ -282,12 +285,27 @@ static int locate_in_file(const char* path, Expect expect) {
         CHECK(each >= 1 && uses(cas[1]) == each);
         CHECK(rust_roots::install(lib) == PatternResult::APPLIED);  // the same places again, no more
         CHECK(uses(cas[0]) == each && uses(cas[1]) == each);
-        printf("%s: %zu pointers to each CA\n", path, each);
+        // The verifiers' tables: three functions of each are replaced, and a second pass finds the same ones.
+        const std::vector<rust_verifier::Table> tables = rust_verifier::locate(lib);
+        std::vector<void*> before, after;
+        const auto functions = [&](std::vector<void*>* out) {
+            for (const rust_verifier::Table& t : tables) out->insert(out->end(), {*t.certificate, *t.signature[0], *t.signature[1]});
+        };
+        functions(&before);
+        CHECK(!tables.empty() && rust_verifier::install(lib) == PatternResult::APPLIED);
+        functions(&after);
+        for (size_t i = 0; i < before.size(); i++) CHECK(before[i] != after[i]);
+        CHECK(rust_verifier::locate(lib).size() == tables.size() && rust_verifier::install(lib) == PatternResult::APPLIED);
+        std::vector<void*> again;
+        functions(&again);
+        CHECK(again == after);
+        printf("%s: %zu pointers to each CA, %zu verifiers\n", path, each, tables.size());
         munmap(region, span);
         munmap(file, st.st_size);
         return 0;
     }
     CHECK(rust_roots::install(lib) == PatternResult::ABSENT);
+    CHECK(rust_verifier::install(lib) == PatternResult::ABSENT);
     void** const pins = http_engine::locate_add_pkp_slot(lib);
     CHECK((pins != nullptr) == (expect == Expect::HTTP_ENGINE));
     if (pins) {

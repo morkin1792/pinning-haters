@@ -46,6 +46,7 @@ public final class MainActivity extends Activity {
                                                  Checks.okhttpRealPins(), Checks.untrustedChain(), Checks.postHandshakeDigest(),
                                                  StaticOpenSslCheck.run(), StaticOpenSslCheck.runPins(), DynamicOpenSslCheck.run(),
                                                  BundledConscryptCheck.run(), BundledConscryptCheck.runPins(), RustCheck.run(),
+                                                 RustCheck.runPins(), GoCheck.run(), StaticMbedTlsCheck.run(),
                                                  CronetCheck.run(getApplicationContext()),
                                                  HttpEngineCheck.run(getApplicationContext()),
                                                  ClientCertCheck.run(getApplicationContext()), ClientCertCheck.runKeystore()}) {

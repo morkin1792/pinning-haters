@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A client that uses mbedTLS as a shared library, against a server whose certificate is signed by nobody
-// it trusts and names another host: refused as it is, accepted with the module's hooks in place.
+// it trusts and names another host: refused as it is, accepted with the module's hooks in place. With HIDDEN
+// mbedTLS is part of the client and there is nothing to import.
 #include "check.h"
+#ifdef HIDDEN
+#include "tls/mbedtls_static.h"
+#endif
 
 #include <mbedtls/net_sockets.h>
 #include <mbedtls/ssl.h>
@@ -48,7 +52,7 @@ static int connect(const char* port, bool tls13, Pin pin, uint32_t* result) {
     CHECK(mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &entropy, nullptr, 0) == 0, "seed");
     mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &drbg);
 #endif
-#if MBEDTLS_VERSION_MAJOR >= 3
+#if MBEDTLS_VERSION_NUMBER >= 0x03020000
     const auto version = tls13 ? MBEDTLS_SSL_VERSION_TLS1_3 : MBEDTLS_SSL_VERSION_TLS1_2;
     mbedtls_ssl_conf_min_tls_version(&conf, version);
     mbedtls_ssl_conf_max_tls_version(&conf, version);
@@ -58,7 +62,9 @@ static int connect(const char* port, bool tls13, Pin pin, uint32_t* result) {
     mbedtls_ssl_conf_ca_chain(&conf, &ca, nullptr);
     if (pin == Pin::CONFIG) mbedtls_ssl_conf_verify(&conf, refuse, nullptr);
     CHECK(mbedtls_ssl_setup(&ssl, &conf) == 0, "setup");
+#if MBEDTLS_VERSION_NUMBER >= 0x021c0000
     if (pin == Pin::CONNECTION) mbedtls_ssl_set_verify(&ssl, refuse, nullptr);
+#endif
     CHECK(mbedtls_ssl_set_hostname(&ssl, "wanted.test") == 0, "host");
     mbedtls_ssl_set_bio(&ssl, &net, mbedtls_net_send, mbedtls_net_recv, nullptr);
     int ret;
@@ -91,15 +97,30 @@ int main(int, char** argv) {
     const Pin pins[] = {Pin::NONE, Pin::CONFIG, Pin::CONNECTION};
     for (const bool hooked : {false, true}) {
         if (hooked) {
+#ifdef HIDDEN
+            const ph::got::Library self = client();
+            const auto result = ph::mbedtls_static::install(self);
+            if (MBEDTLS_VERSION_MAJOR >= 4) {
+                CHECK(result == ph::PatternResult::ABSENT, "tables of 4.x");
+                puts("test_native_tls: mbedTLS " MBEDTLS_VERSION_STRING " left alone");
+                return 0;
+            }
+            CHECK(result == ph::PatternResult::APPLIED && ph::mbedtls_static::install(self) == result, "install");
+        }
+#else
             hook("mbedtls_ssl_setup", reinterpret_cast<void*>(&ph::tls::mbedtls_ssl_setup), &ph::tls::orig_mbedtls_ssl_setup);
+#if MBEDTLS_VERSION_NUMBER >= 0x021c0000
             hook("mbedtls_ssl_set_verify", reinterpret_cast<void*>(&ph::tls::mbedtls_ssl_set_verify),
                  &ph::tls::orig_mbedtls_ssl_set_verify);
+#endif
         }
+#endif
         for (const bool tls13 : versions) {
 #ifndef MBEDTLS_SSL_PROTO_TLS1_3
             if (tls13) continue;
 #endif
             for (const Pin pin : pins) {
+                if (MBEDTLS_VERSION_NUMBER < 0x021c0000 && pin == Pin::CONNECTION) continue;
                 g_pin_calls = 0;
                 uint32_t result = 0;
                 const int ret = connect(port, tls13, pin, &result);
@@ -117,4 +138,5 @@ int main(int, char** argv) {
          " (TLS 1.2 only)"
 #endif
     );
+    return 0;
 }

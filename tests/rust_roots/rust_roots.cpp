@@ -24,11 +24,11 @@ int main(int argc, char** argv) {
     const std::string address = std::string("127.0.0.1:") + argv[1];
     void* const handle = dlopen(argv[2], RTLD_NOW);
     CHECK(handle, "%s", dlerror());
-    const auto client = reinterpret_cast<const char* (*)(int, const char*, const char*)>(dlsym(handle, "rust_client"));
+    const auto client = reinterpret_cast<const char* (*)(int, const char*, const char*, const char*)>(dlsym(handle, "rust_client"));
     CHECK(client, "rust_client");
     const auto check = [&](bool accepted, const char* when) {
         for (int form = 0; form < 3; form++) {
-            const char* why = client(form, address.c_str(), "wanted.test");
+            const char* why = client(form, address.c_str(), "wanted.test", "");
             CHECK(accepted ? !why : why && strstr(why, "UnknownIssuer"), "form %d, %s: %s", form, when, why ? why : "accepted");
         }
     };

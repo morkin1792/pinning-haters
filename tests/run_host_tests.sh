@@ -20,6 +20,8 @@ shopt -s nullglob; "$here/native_tls/run.sh" /usr "$here"/../tools/reference-lib
 # The call-site finder must see the Function0 overload delegate to check$okhttp.
 [ "$(python3 "$here/../tools/dex_callers.py" "$here/dex_patcher/build/classes.dex" 'CertificatePinner;->check\$okhttp' 2>/dev/null | wc -l)" = 1 ] || { echo "dex_callers.py: expected 1 call site" >&2; exit 1; }
 "$here/rust_roots/run.sh"
+"$here/rust_tls/run.sh"
+"$here/go_tls/run.sh"
 shopt -s nullglob; "$here/build/test_boringssl_table" "$here"/../tools/reference-libs/boringssl/*.so --absent "$here"/../tools/reference-libs/boringssl-negative/*.so --old "$here"/../tools/reference-libs/boringssl-old/*.so --http-engine "$here"/../tools/reference-libs/httpengine/*.so --shared "$here"/../tools/reference-libs/openssl-shared/*.so --conscrypt "$here"/../tools/reference-libs/conscrypt/*.so --rust "$here"/../tools/reference-libs/rust/*.so; shopt -u nullglob
 # d8 parses every instruction of every method when it reads a .dex input; a broken nop-fill or a
 # try/handler address that no longer sits on an instruction boundary fails here.

@@ -15,14 +15,17 @@ The one APK that exercises the four things that distinguish this architecture (p
 | `static_openssl` | `static_openssl` (a bundled OpenSSL 3.x, `libtestossl.so`, handshakes with `untrusted-root.testserver.host` under `SSL_VERIFY_PEER`, once through `TLS_client_method` and once through `TLS_method`; it connects directly, so Burp's system CA cannot make it pass) | PASS with `verify_result=0` twice; FAIL with `verify_result=19` untargeted; SKIP when the APK was built without `OPENSSL_DIR` |
 | `static_openssl_pins` | the comparison of `dynamic_openssl` compiled into `libtestossl.so`, where OpenSSL is linked in and no call goes through an import | FAIL at `max` (the proxy's keys); PASS with `real_chain: true`; SKIP when the APK was built without `OPENSSL_DIR` |
 | `dynamic_openssl` | native pinning by hand over a *shared* OpenSSL the app bundles (`libtestdyn.so` → `libssl.so`): reads the peer chain from libssl after the handshake and compares key hashes with `testPins`, as libcurl's pinned public key does | FAIL at `max` (the proxy's keys); PASS with `real_chain: true`; SKIP when `OPENSSL_DIR` has no shared build |
+| `static_mbedtls` | the handshake of `static_openssl` over an mbedTLS linked into the app's library with its functions hidden | PASS; FAIL untargeted; SKIP when the APK was built without `MBEDTLS_DIR` |
 | `bundled_conscrypt` | a Conscrypt the app bundles (`org.conscrypt:conscrypt-android`) under a `TrustManager` that refuses every chain | PASS (DEX patch); FAIL untargeted, proxy or not |
 | `bundled_conscrypt_pins` | the same, plus a comparison of the session's chain with `testPins` after the handshake | FAIL at `max` behind a proxy; PASS with `real_chain: true`, and with no proxy; FAIL untargeted |
 | `rust_roots` | three rustls clients (`libtestrust.so` over `tests/rust_roots`) that trust only the public roots compiled into the library, in the three forms the crates ship them | PASS with no proxy; FAIL behind one without `real_chain`; PASS with `real_chain: true`, which is when the module knows the proxy's CA; SKIP when the APK was built without cargo |
+| `rust_pins` | a rustls client with a `ServerCertVerifier` of its own that compares the server's keys with `testPins` | PASS with no proxy; FAIL behind one without `real_chain`; PASS with `real_chain: true` (`rust_tls`); SKIP when the APK was built without cargo |
+| `go_pins` | a client on Go's `crypto/tls` that checks the server against the phone's CA files, which Go reads itself, and its keys against `testPins` | as `rust_pins` (`go_tls`); SKIP when the APK was built without Go |
 | `cronet_pins` | embedded Cronet with pins that match nothing and `enablePublicKeyPinningBypassForLocalTrustAnchors(false)`, so native code enforces them | PASS (`cronet_pins`, and `chromium` when a proxy is in the path); FAIL untargeted with `ERR_SSL_PINNED_KEY_NOT_IN_CERT_CHAIN`, proxy or not |
-| `http_engine_pins` | the same request through Android's own Cronet, `android.net.http.HttpEngine` | PASS (`http_engine`, both lines); FAIL untargeted like `cronet_pins`; SKIP where Android has no `HttpEngine` (before 14) |
+| `http_engine_pins` | the same request through Android's own Cronet, `android.net.http.HttpEngine` | PASS (`http_engine`, both lines); FAIL untargeted like `cronet_pins`; SKIP where Android has no `HttpEngine` (before 14, except a 13 whose system modules are up to date) |
 | `client_cert` | mutual TLS with a software key: presents the bundled `res/raw/client.p12` to a local server that demands a client certificate (`mtls/serve.sh start` puts it on the phone) | PASS with or without the module; with `export_client_cert: true` the key and certificate appear under `/data/adb/pinning_haters/client_certs/dev.pinninghaters.testapp/` and must equal `mtls/client.key`; SKIP when the server is not running |
 | `client_cert_keystore` | the same handshake with a key generated inside the Android Keystore | PASS with or without the module; no file is ever written, and the module log says the key cannot be exported |
-| `exec_bytes` (second button) | release check, plan §1.16 item 6 | PASS: every file-backed executable mapping is byte-identical to disk (read through `/proc/self/mem`, no native code) |
+| `exec_bytes` (second button) | release check, plan §1.16 item 6 | PASS: every file-backed executable mapping is byte-identical to disk (read through `/proc/self/mem`, no native code). The line also counts the executable regions with no file behind them, which do not decide the verdict |
 
 A test app where everything passes teaches nothing about the tier boundaries.
 
@@ -38,8 +41,8 @@ cd tests/test-app && gradle assembleDebug          # or ./gradlew after `gradle 
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-`tools/fetch_testapp_deps.sh <dir> --openssl 3.4.1` downloads the runtime jars and the Cronet
-AARs from Maven Central and builds OpenSSL (`shared`) with the NDK (about a minute); CI does
+`tools/fetch_testapp_deps.sh <dir> --openssl 3.4.1 --mbedtls 3.6.4` downloads the runtime jars and the
+Cronet AARs from Maven Central and builds OpenSSL (`shared`) and mbedTLS with the NDK (about a minute); CI does
 exactly that and publishes the APK as the `pinning-haters-test-app` artifact.
 
 Without Gradle, `build_manual.sh` does the same with `aapt2` + `javac` + `d8` + `apksigner`:
@@ -49,7 +52,8 @@ native helpers, and `OPENSSL_DIR` (an OpenSSL 3.x tree configured with `./Config
 android-arm64 shared` and built with `make build_libs`) adds `libtestossl.so` (`static_openssl`)
 and the shared `libssl.so`/`libcrypto.so` for `dynamic_openssl`. Without the shared libraries
 `dynamic_openssl` reports SKIP. With the NDK and cargo's Android target (`rustup target add
-aarch64-linux-android`) the Rust clients are built too; else `rust_roots` reports SKIP. The mutual-TLS server (`mtls/serve.sh`) also needs
+aarch64-linux-android`) the Rust clients are built too; else `rust_roots` and `rust_pins` report SKIP.
+With the NDK and Go, `go_pins` is built; with `MBEDTLS_DIR`, `static_mbedtls`. The mutual-TLS server (`mtls/serve.sh`) also needs
 `make apps/openssl` in that tree.
 
 `MINIFY=1 ./build_manual.sh` runs R8 over the libraries (`minify.pro`), so OkHttp's classes lose

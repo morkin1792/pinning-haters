@@ -59,10 +59,14 @@ EXPECT = {
     "static_openssl":        (F, P, P, P),
     "static_openssl_pins":   (None, None, F, P),
     "dynamic_openssl":       (None, None, F, P),
+    "static_mbedtls":        (F, P, P, P),
     "bundled_conscrypt":     (F, P, P, P),
     "bundled_conscrypt_pins": (F, P, F, P),
     # Trusts only the public roots in its own library; the proxy's CA gets there with real_chain.
     "rust_roots":            (P, P, F, P),
+    # Pins in Rust and Go code, over roots Android has no say in: only the real chain passes.
+    "rust_pins":             (P, P, F, P),
+    "go_pins":               (P, P, F, P),
     "cronet_pins":           (F, P, P, P),
     "http_engine_pins":      (F, P, P, P),  # SKIP where Android has no HttpEngine
     "client_cert":           (None, None, None, None),
@@ -101,9 +105,18 @@ def fixture_of(check):
     return TESTAPP
 
 
+def read_verdicts(log, tag, reasons):
+    """The verdicts a fixture logged. `reasons` keeps the text after each one, which tells a pin that
+    held from a network that was down."""
+    found = re.findall(tag + r" ([a-z_]+) (PASS|FAIL|SKIP)(?:: (.*))?", log)
+    reasons.update((check, why.strip()) for check, _, why in found)
+    return {check: verdict for check, verdict, _ in found}
+
+
 class Phone:
     def __init__(self, serial):
         self.serial = serial
+        self.reasons = {}
 
     def adb(self, *args, timeout=120):
         return subprocess.run(["adb", "-s", self.serial, *args], capture_output=True, text=True, timeout=timeout).stdout
@@ -155,7 +168,7 @@ def run_testapp(phone, wait=150):
     while time.time() < deadline:
         time.sleep(5)
         out = phone.sh(logcat + "-s pinning-haters-test:I AndroidRuntime:E")
-        verdicts = dict(re.findall(r"pinning-haters-test: ([a-z_]+) (PASS|FAIL|SKIP)", out))
+        verdicts = read_verdicts(out, "pinning-haters-test:", phone.reasons)
         # Another app crashing in the background also logs under AndroidRuntime: only ours counts.
         if "webview" in verdicts or ("Process: " + TESTAPP) in out:
             break
@@ -203,7 +216,7 @@ def run_flutter(phone, wait=45):
     deadline = time.time() + wait
     while time.time() < deadline and len(verdicts) < 2:
         time.sleep(4)
-        verdicts = dict(re.findall(r"PH_FLUTTER ([a-z_]+) (PASS|FAIL)", phone.sh(logcat + "-s flutter:I")))
+        verdicts = read_verdicts(phone.sh(logcat + "-s flutter:I"), "PH_FLUTTER", phone.reasons)
     phone.sh("am force-stop " + FLUTTER)
     return verdicts
 
@@ -216,10 +229,13 @@ def run_unity(phone, wait=240):
     while time.time() < deadline and "PH_UNITY done" not in log:
         time.sleep(4)
         log = phone.sh(logcat + "-s Unity:I")
-        verdicts = dict(re.findall(r"PH_UNITY ([a-z_]+) (PASS|FAIL)", log))
+        verdicts = read_verdicts(log, "PH_UNITY", phone.reasons)
     if verdicts:
-        mounted = phone.su("grep -c \"/cacerts .* - tmpfs \" /proc/$(pidof %s)/mountinfo" % UNITY).strip()
-        verdicts["unity_ca_mounted"] = P if mounted not in ("", "0") else F
+        # Counted against init's list: another module may keep its own folder of certificates there.
+        everyone, app = (int(phone.su("grep -c \"/cacerts .* - tmpfs \" /proc/%s/mountinfo" % pid).strip() or 0)
+                         for pid in ("1", "$(pidof %s)" % UNITY))
+        verdicts["unity_ca_mounted"] = P if app > everyone else F
+        phone.reasons["unity_ca_mounted"] = "%d in the app, %d in init" % (app, everyone)
     phone.sh("am force-stop " + UNITY)
     return verdicts
 
@@ -309,7 +325,7 @@ def main():
     if flutter_pin:
         save_flutter_pin(phone, args.flutter_host, flutter_pin)
 
-    results, cover, skipped = {}, {}, {}
+    results, reasons, cover, skipped = {}, {}, {}, {}
     try:
         for scenario in SCENARIOS:
             if scenario in NEEDS_PROXY and not proxy_ok:
@@ -321,6 +337,7 @@ def main():
                 continue
             phone.write_config(scenario_config(original, scenario, args.proxy, args.fetch_proxy if fetch_ok else None))
             verdicts = {}
+            phone.reasons = reasons[scenario] = {}
             if have_test:
                 verdicts.update(run_testapp(phone))
                 if scenario != "untargeted":
@@ -350,7 +367,7 @@ def main():
     if not have_unity:
         out.append("The Unity fixture is not installed (--unityapp); its checks are missing below.")
     out += ["", "| check | " + " | ".join(SCENARIOS) + " |", "|---|" + "---|" * len(SCENARIOS)]
-    mismatches = 0
+    mismatches = []
     installed = {TESTAPP: have_test, FLUTTER: have_flutter, UNITY: have_unity}
     for check, expected in EXPECT.items():
         # A fixture that is installed but logged nothing for a check is a failure to report, not a
@@ -368,12 +385,13 @@ def main():
                 cells.append(got)
             else:
                 cells.append("**%s** (expected %s)" % (got, want))
-                mismatches += 1
+                mismatches.append("  - `%s`, %s: %s" % (check, scenario, reasons[scenario].get(check) or "no text"))
         out.append("| `%s` | %s |" % (check, " | ".join(cells)))
     out.append("")
     for scenario, why in skipped.items():
         out.append("- `%s` is pending: %s." % (scenario, why))
-    out.append("- %d cell(s) differ from the expectation." % mismatches if mismatches else "- Every cell that ran matches the expectation.")
+    out.append("- %d cell(s) differ from the expectation:" % len(mismatches) if mismatches else "- Every cell that ran matches the expectation.")
+    out += mismatches
     for scenario, lines in cover.items():
         out += ["", "Surfaces in `%s`: %s." % (scenario, "; ".join(lines) if lines else "no log (is logging on?)")]
     text = "\n".join(out) + "\n"

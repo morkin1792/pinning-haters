@@ -120,6 +120,7 @@ uint8_t surface_bit(SurfaceId s) {
         case SurfaceId::FLUTTER:
         case SurfaceId::STATIC_BORINGSSL:
         case SurfaceId::STATIC_OPENSSL:
+        case SurfaceId::GO_TLS:
         case SurfaceId::RUST_TLS: return SURFACE_BUNDLED_TLS;
         case SurfaceId::UNITY_IL2CPP:
         case SurfaceId::XAMARIN_MONO: return SURFACE_FOREIGN_RUNTIME;

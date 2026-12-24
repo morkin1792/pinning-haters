@@ -8,6 +8,7 @@ import android.os.Looper;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import java.net.URL;
@@ -74,8 +75,15 @@ final class WebViewCheck {
     private static void load(Activity activity, String page, String check, Consumer<String> done, Consumer<WebView> loaded) {
         final boolean[] reported = {false};
         final WebView wv = new WebView(activity);
+        // A cached page comes with the certificate of the run that stored it.
+        wv.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
         final Handler handler = new Handler(Looper.getMainLooper());
-        final Runnable timeout = () -> report(reported, done, check + " FAIL: no verdict after 25s");
+        // The WebView is in no view tree: this pending callback is what keeps the garbage collector from
+        // taking it in the middle of the load. (R8 removes a static field that is only written.)
+        final Runnable timeout = () -> {
+            wv.stopLoading();
+            report(reported, done, check + " FAIL: no verdict after 25s");
+        };
         wv.setWebViewClient(new WebViewClient() {
             @Override
             public void onReceivedSslError(WebView view, SslErrorHandler h, SslError error) {

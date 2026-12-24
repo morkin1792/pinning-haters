@@ -70,6 +70,13 @@ if [ -n "$ndk" ] && [ -n "${OPENSSL_DIR:-}" ] && [ -f "$OPENSSL_DIR/libssl.so" ]
         -I"$OPENSSL_DIR/include" -o "$out/lib/arm64-v8a/libtestdyn.so" "$src/cpp/dynamic_openssl.c" \
         -L"$OPENSSL_DIR" -lssl -lcrypto
 fi
+# An mbedTLS linked in with all its functions hidden, for the static_mbedtls check. MBEDTLS_DIR is an
+# install prefix with its headers and static libraries (tools/fetch_testapp_deps.sh --mbedtls).
+if [ -n "$ndk" ] && [ -n "${MBEDTLS_DIR:-}" ]; then
+    "$ndk"/toolchains/llvm/prebuilt/*/bin/clang --target=aarch64-linux-android30 -shared -fPIC -O2 -Wall \
+        -I"$MBEDTLS_DIR/include" -o "$out/lib/arm64-v8a/libtestmbedtls.so" "$src/cpp/static_mbedtls.c" \
+        -Wl,--start-group "$MBEDTLS_DIR"/lib/*.a -Wl,--end-group -Wl,--exclude-libs,ALL
+fi
 # The Rust clients of tests/rust_roots for the rust_roots check. Needs cargo with the Android target
 # (rustup target add aarch64-linux-android).
 if [ -d "$ndk" ] && command -v cargo >/dev/null && [ -d "$(rustc --print target-libdir --target aarch64-linux-android)" ]; then
@@ -81,6 +88,16 @@ if [ -d "$ndk" ] && command -v cargo >/dev/null && [ -d "$(rustc --print target-
     cp "$here/../rust_roots/build/target/aarch64-linux-android/release/librust_roots_fixture.so" "$out/lib/arm64-v8a/"
     "$bin/clang" --target=aarch64-linux-android30 -shared -fPIC -O2 -Wall -o "$out/lib/arm64-v8a/libtestrust.so" \
         "$src/cpp/rust_client.c" -L"$out/lib/arm64-v8a" -lrust_roots_fixture
+fi
+# The Go client of tests/go_tls for the go_pins check.
+if [ -d "$ndk" ] && command -v go >/dev/null; then
+    bin=$(echo "$ndk"/toolchains/llvm/prebuilt/*/bin)
+    (cd "$here/../go_tls/fixture" &&
+        CC="$bin/aarch64-linux-android30-clang" CGO_ENABLED=1 GOOS=android GOARCH=arm64 \
+        go build -buildmode=c-shared -ldflags="-s -w" -trimpath -o "$out/lib/arm64-v8a/libgo_tls_fixture.so" .)
+    rm "$out/lib/arm64-v8a/libgo_tls_fixture.h"
+    "$bin/clang" --target=aarch64-linux-android30 -shared -fPIC -O2 -Wall -o "$out/lib/arm64-v8a/libtestgo.so" \
+        "$src/cpp/go_client.c" -L"$out/lib/arm64-v8a" -lgo_tls_fixture
 fi
 
 (cd "$out" && python3 - <<'PY'

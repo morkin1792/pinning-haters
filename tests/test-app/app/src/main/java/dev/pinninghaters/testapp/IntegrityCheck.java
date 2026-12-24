@@ -14,7 +14,8 @@ import java.util.zip.CRC32;
  * must be byte-identical to the file on disk. The mapped bytes are hashed by a 20-line JNI helper
  * (SELinux denies an app /proc/self/mem, even its own), the file bytes in Java; both are CRC-32
  * with the zlib polynomial. GOT pages are data and are not covered — the hook is supposed to change
- * those. Run it after a TLS connection and a class load.
+ * those. Run it after a TLS connection and a class load. The verdict also counts the executable regions
+ * no file stands behind, other than ART's and the kernel's own: what a strict scan of the memory map finds.
  */
 final class IntegrityCheck {
     private IntegrityCheck() {}
@@ -27,13 +28,15 @@ final class IntegrityCheck {
 
     static String run() {
         List<String> bad = new ArrayList<>();
-        int checked = 0;
+        int checked = 0, anonymous = 0;
         try (BufferedReader maps = new BufferedReader(new FileReader("/proc/self/maps"))) {
             String line;
             while ((line = maps.readLine()) != null) {
                 // 7f1234000-7f1235000 r-xp 00002000 fe:00 1234   /path
                 String[] f = line.trim().split("\\s+", 6);
-                if (f.length < 6 || f[1].charAt(2) != 'x' || !f[5].startsWith("/")) continue;
+                if (f[1].charAt(2) != 'x') continue;
+                if (f.length < 6) anonymous++;
+                if (f.length < 6 || !f[5].startsWith("/")) continue;
                 File file = new File(f[5]);
                 if (!file.isFile() || !file.canRead()) continue;  // apex/system libs are world-readable
                 String[] range = f[0].split("-");
@@ -50,8 +53,9 @@ final class IntegrityCheck {
         } catch (Exception e) {
             return "exec_bytes ERROR: " + e;
         }
-        if (bad.isEmpty()) return "exec_bytes PASS: " + checked + " executable mappings identical to disk";
-        return "exec_bytes FAIL: " + bad.size() + "/" + checked + " modified:\n  " + String.join("\n  ", bad);
+        String unnamed = "; " + anonymous + " executable region(s) without a file";
+        if (bad.isEmpty()) return "exec_bytes PASS: " + checked + " executable mappings identical to disk" + unnamed;
+        return "exec_bytes FAIL: " + bad.size() + "/" + checked + " modified:\n  " + String.join("\n  ", bad) + unnamed;
     }
 
     private static long crc(RandomAccessFile f, long pos, long len) throws Exception {

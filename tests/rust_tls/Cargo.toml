@@ -1,0 +1,21 @@
+# A library with TLS clients of every rustls release line since 0.20 (tls/rust_verifier.h).
+[package]
+name = "rust_tls_fixture"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+rustls_020 = { package = "rustls", version = "0.20", features = ["dangerous_configuration"] }
+rustls_021 = { package = "rustls", version = "0.21", features = ["dangerous_configuration"] }
+rustls_022 = { package = "rustls", version = "0.22", default-features = false, features = ["ring", "tls12"] }
+rustls_023 = { package = "rustls", version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[profile.release]
+strip = true
+
+[workspace]

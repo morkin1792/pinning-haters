@@ -12,7 +12,7 @@ const TIERS = ['max', 'balanced', 'compat'];
 const ADV_TOGGLES = [
   ['surfaces.platform_tls', true, 'Platform TLS', 'Platform trust, Network Security Config pins, TrustKit, custom TrustManagers.'],
   ['surfaces.java_dex', true, 'Java pinning', 'OkHttp CertificatePinner and other checks that run after the handshake.'],
-  ['surfaces.bundled_tls', true, 'Bundled TLS libraries', 'TLS shipped inside the app: OpenSSL, BoringSSL, Rust; curl, gRPC, Flutter.'],
+  ['surfaces.bundled_tls', true, 'Bundled TLS libraries', 'TLS shipped inside the app: OpenSSL, BoringSSL, mbedTLS, Go, Rust; curl, gRPC, Flutter.'],
   ['surfaces.foreign_runtime', true, 'Game engines', 'Unity games: pinning written in C#.'],
   ['real_chain', true, 'Real certificate chain', "Show targeted apps the server's real certificates, so pinning they wrote by hand passes. The phone connects to each server once itself. Each app can opt out."],
   ['relax_hostname_verification', false, 'Relax hostname verification', 'Not pinning. Leave off unless your proxy certificate has the wrong name.'],
@@ -368,10 +368,10 @@ function renderTargets() {
     const ccCap = el('span', 'cap', 'Client certificate');
     ccCap.append(infoButton('clientcert-info', 'About client certificates'));
 
-    // Optional: the proxy's CA in this app's system CA folder. Automatic (Go) by default.
+    // Optional: the proxy's CA in this app's system CA folder. Automatic (Go without real_chain) by default.
     const ca = el('select');
     ca.setAttribute('aria-label', 'Proxy CA in the system CA folder for ' + name);
-    ca.append(new Option('automatic (when the app ships Go)', ''), new Option('always', 'true'), new Option('never', 'false'));
+    ca.append(new Option('automatic', ''), new Option('always', 'true'), new Option('never', 'false'));
     ca.value = typeof rule.trust_proxy_ca === 'boolean' ? String(rule.trust_proxy_ca) : '';
     ca.onchange = () => { if (ca.value) rule.trust_proxy_ca = ca.value === 'true'; else delete rule.trust_proxy_ca; markDirty(); };
     const caCap = el('span', 'cap', 'Proxy CA for system-store apps');

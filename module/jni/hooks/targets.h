@@ -38,8 +38,8 @@ enum class SurfaceId : uint8_t {
     DART_PINNING,       // Flutter pin plugins: their Android-side check is a DEX target; pure-Dart compares are a marker
     UNITY_IL2CPP,       // C# pinning compiled by IL2CPP (compat, Phase 2)
     XAMARIN_MONO,       // Xamarin.Android's own TLS (Mono's BoringSSL): pinning written in C#
-    GO_TLS,             // Go crypto/tls statically linked into an app library (gomobile); marker only
-    RUST_TLS,           // rustls in an app library: its built-in roots, or its Java half (rustls-platform-verifier)
+    GO_TLS,             // Go crypto/tls in an app library (gomobile): it is shown the real chain
+    RUST_TLS,           // rustls in an app library: its verifiers, its built-in roots, its Java half (rustls-platform-verifier)
     AOT,                // oat eviction / stat fallback
     DEFERRED_LOAD,      // libdl.so's __loader_dlopen / __loader_android_dlopen_ext slots: re-scan after every load
     COUNT

@@ -33,10 +33,10 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/testapp-deps
-          key: testapp-deps-openssl-3.4.1-ndk-r27c-v2
+          key: testapp-deps-openssl-3.4.1-mbedtls-3.6.4-ndk-r27c-v2
       - name: test app
         run: |
-          tools/fetch_testapp_deps.sh ~/testapp-deps --openssl 3.4.1
+          tools/fetch_testapp_deps.sh ~/testapp-deps --openssl 3.4.1 --mbedtls 3.6.4
           build_tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           platform=$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -1)
           rustup target add aarch64-linux-android
@@ -46,6 +46,7 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
           JARS_DIR: /home/runner/testapp-deps
           OPENSSL_DIR: /home/runner/testapp-deps/openssl-3.4.1
+          MBEDTLS_DIR: /home/runner/testapp-deps/mbedtls-3.6.4
 
       - uses: subosito/flutter-action@v2
         with: { channel: stable, flutter-version: '3.50.3', cache: true }

@@ -20,7 +20,7 @@ target_link_libraries(test_got PRIVATE pthread)
 add_executable(test_config host/test_config.cpp ${JNI}/config/config.cpp)
 target_include_directories(test_config PRIVATE ${JNI})
 
-add_executable(test_boringssl_table host/test_boringssl_table.cpp ${JNI}/tls/boringssl_table.cpp ${JNI}/tls/chain_swap.cpp ${JNI}/tls/openssl_table.cpp ${JNI}/tls/http_engine.cpp ${JNI}/tls/jni_table.cpp ${JNI}/tls/conscrypt_chain.cpp ${JNI}/tls/rust_roots.cpp ${JNI}/got/got_hook.cpp)
+add_executable(test_boringssl_table host/test_boringssl_table.cpp ${JNI}/tls/boringssl_table.cpp ${JNI}/tls/chain_swap.cpp ${JNI}/tls/openssl_table.cpp ${JNI}/tls/http_engine.cpp ${JNI}/tls/jni_table.cpp ${JNI}/tls/conscrypt_chain.cpp ${JNI}/tls/rust_roots.cpp ${JNI}/tls/rust_verifier.cpp ${JNI}/tls/mbedtls_static.cpp ${JNI}/tls/bundled_tls.cpp ${JNI}/got/got_hook.cpp)
 target_include_directories(test_boringssl_table PRIVATE ${JNI} ${JDK_INCLUDE} ${JDK_INCLUDE}/linux)
 target_link_libraries(test_boringssl_table PRIVATE pthread)
 

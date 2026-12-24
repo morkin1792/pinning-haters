@@ -4,9 +4,10 @@
 # Central and (with --openssl) an OpenSSL (static archives and shared libraries) for the static_openssl and dynamic_openssl checks, built with the NDK.
 # Used by CI and by hand.
 #
-#   tools/fetch_testapp_deps.sh <out-dir> [--openssl <version>]
+#   tools/fetch_testapp_deps.sh <out-dir> [--openssl <version> [--mbedtls <version>]]
 #
-# Afterwards: JARS_DIR=<out-dir>  OPENSSL_DIR=<out-dir>/openssl-<version>  (needs ANDROID_NDK_HOME).
+# Afterwards: JARS_DIR=<out-dir>  OPENSSL_DIR=<out-dir>/openssl-<version>  MBEDTLS_DIR=<out-dir>/mbedtls-<version>
+# (the last two need ANDROID_NDK_HOME, mbedTLS also cmake).
 set -euo pipefail
 out=${1:?output directory}
 mkdir -p "$out"
@@ -58,5 +59,20 @@ if [ "${2:-}" = --openssl ]; then
             PATH="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH" ANDROID_NDK_ROOT="$ndk" make -j"$(nproc)" build_libs >/dev/null)
     fi
     ls -la "$src/libssl.a" "$src/libcrypto.a" "$src/libssl.so" "$src/libcrypto.so"
+fi
+if [ "${4:-}" = --mbedtls ]; then
+    v=${5:?mbedTLS version}
+    if [ ! -f "$out/mbedtls-$v/lib/libmbedtls.a" ]; then
+        src="$out/mbedtls-$v-src"
+        mkdir -p "$src"
+        curl -fsSL --retry 3 "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-$v/mbedtls-$v.tar.bz2" | tar xj -C "$src" --strip-components 1
+        cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-30 -DCMAKE_INSTALL_PREFIX="$out/mbedtls-$v" >/dev/null
+        cmake --build "$src/build" -j"$(nproc)" >/dev/null
+        cmake --install "$src/build" >/dev/null
+        rm -rf "$src"
+    fi
+    ls -la "$out/mbedtls-$v/lib"
 fi
 ls -la "$out"

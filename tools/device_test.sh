@@ -42,10 +42,10 @@ wait_boot() {
 
 # Bounds of the first UI node whose text matches; prints "x y" of its centre.
 node_center() {
-    adb shell "uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml" | python3 -c "
+    adb shell "uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml; rm -f /sdcard/ui.xml" | python3 -c "
 import re, sys
 x = sys.stdin.read()
-m = re.search(r'text=\"' + re.escape(sys.argv[1]) + r'\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"', x)
+m = re.search(r'text=\"' + re.escape(sys.argv[1]) + r'\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"', x, re.I)  # some phones draw button text in capitals
 print((int(m.group(1)) + int(m.group(3))) // 2, (int(m.group(2)) + int(m.group(4))) // 2) if m else print('')" "$1"
 }
 

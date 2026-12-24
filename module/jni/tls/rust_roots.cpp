@@ -89,8 +89,8 @@ bool point(const got::Library& lib, uintptr_t* w, const Bytes& at) {
 }
 
 // Gives up the last entries of the list, one per CA. The list is ordered by fingerprint, so which
-// public roots these are is stable; they are small ones, and the app only misses them on connections
-// that do not go through the proxy.
+// public roots these are is stable; they are small ones. The app misses them where it still meets the real
+// certificates: off the proxy, and where rust_verifier shows it the real chain.
 size_t replace(const got::Library& lib, const Layout& l, uintptr_t* first, size_t count) {
     size_t done = 0;
     for (size_t i = count; i-- > 0 && done < anchors().size();) {

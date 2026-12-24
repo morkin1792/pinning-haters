@@ -35,12 +35,6 @@ namespace {
 ssl_verify_result_t always_ok(void*, uint8_t*) { return ssl_verify_ok; }
 int always_one(void*, void*) { return 1; }
 
-// Called for each certificate of the chain with the problems found so far; the ones left over decide.
-int mbedtls_no_problem(void*, void*, int, uint32_t* flags) {
-    *flags = 0;
-    return 0;
-}
-
 // Another export of the library `original` lives in: the app may not import it.
 uintptr_t sibling(void* original, const char* name) {
     got::Library lib;
@@ -51,6 +45,11 @@ uintptr_t sibling(void* original, const char* name) {
 constexpr int CURLOPT_PINNEDPUBLICKEY = 10230;
 constexpr int CURLOPT_PROXY_PINNEDPUBLICKEY = 10263;
 }  // namespace
+
+int mbedtls_no_problem(void*, void*, int, uint32_t* flags) {
+    *flags = 0;
+    return 0;
+}
 
 void ssl_ctx_set_verify(void* ctx, int, verify_cb) {
     PH_LOGD("[bundled_tls] SSL_CTX_set_verify → SSL_VERIFY_NONE");

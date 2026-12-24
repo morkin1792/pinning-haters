@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Post-install sanity check over adb (needs root on the device via su).
 set -uo pipefail
-su() { adb shell su -c "$*"; }
+su() { adb shell su <<<"$*"; }  # on stdin, so the phone's own shell does not split it at a ";"
 echo "== module dir";        su 'ls -la /data/adb/modules/pinning_haters 2>&1 | head -20'
 echo "== zygisk library";    su 'ls -la /data/adb/modules/pinning_haters/zygisk 2>&1'
 echo "== config";            su 'ls -la /data/adb/pinning_haters 2>&1; cat /data/adb/pinning_haters/config.json 2>&1'

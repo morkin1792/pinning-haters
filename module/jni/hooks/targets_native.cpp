@@ -10,10 +10,13 @@
 #include "../dex/dex_intercept.h"
 #include "../tls/boringssl_table.h"
 #include "../tls/conscrypt_chain.h"
+#include "../tls/go_tls.h"
 #include "../tls/http_engine.h"
+#include "../tls/mbedtls_static.h"
 #include "../tls/mono_btls.h"
 #include "../tls/openssl_table.h"
 #include "../tls/rust_roots.h"
+#include "../tls/rust_verifier.h"
 #include "../tls/tls_hooks.h"
 #include "../tls/unity_il2cpp.h"
 #include "hook_manager.h"
@@ -163,11 +166,25 @@ const NativeTarget kNativeTargets[] = {
     {"<app-private library>", "ssl_connect", nullptr, nullptr, nullptr, PATTERN, Tier::MAX, SurfaceId::STATIC_OPENSSL,
      "statically linked OpenSSL in an app-private library (SSL_METHOD table)", &openssl_table::install,
      PH_CHROMIUM_LIBS "|libflutter.so"},
+    // mbedTLS linked in with hidden symbols: the function that allocates a public key, in RELRO tables, runs
+    // right before the check, and finds the connection to set the verify callback on. Unity's own copy hands
+    // the verdict to C#, which the rows further down take care of. tls/mbedtls_static.h.
+    {"<app-private library>", "mbedtls_pk_info_t.ctx_alloc_func", nullptr, nullptr, nullptr, PATTERN, Tier::MAX,
+     SurfaceId::BUNDLED_TLS, "statically linked mbedTLS in an app-private library (public key tables)", &mbedtls_static::install,
+     PH_CHROMIUM_LIBS "|libflutter.so|libunity.so"},
     // Rust: the public root list compiled into the library. One entry per proxy CA is pointed at that CA,
     // RELRO data again, and the library's verifier runs unchanged. tls/rust_roots.h.
     {"<app-private library>", "webpki roots", nullptr, nullptr, nullptr, PATTERN, Tier::MAX, SurfaceId::RUST_TLS,
      "rustls with a built-in public root list (the proxy's CA takes the place of one entry)", &rust_roots::install,
      PH_CHROMIUM_LIBS "|libflutter.so"},
+    // Rust again: whatever checks the server's certificate, a pin written in Rust included, runs unchanged and is
+    // shown the real chain. Function pointers of rustls' verifier trait in RELRO. tls/rust_verifier.h.
+    {"<app-private library>", "rustls ServerCertVerifier", nullptr, nullptr, nullptr, PATTERN, Tier::MAX,
+     SurfaceId::RUST_TLS, "rustls verifiers → the real server's chain", &rust_verifier::install, PH_CHROMIUM_LIBS "|libflutter.so"},
+    // Go: its verifier and any pin written in Go run unchanged and are shown the real chain. Function pointers
+    // in RELRO, found through Go's own table of functions. tls/go_tls.h.
+    {"<app-private library>", "crypto/tls handshake messages", nullptr, nullptr, nullptr, PATTERN, Tier::MAX,
+     SurfaceId::GO_TLS, "Go crypto/tls → the real server's chain", &go_tls::install, PH_CHROMIUM_LIBS "|libflutter.so"},
     // Xamarin.Android's own TLS: how C# registers its verify callback. The slots are in the Mono runtime,
     // taken when this library is loaded. tls/mono_btls.h.
     {"libmono-btls-shared.so", "mono_btls_ssl_ctx_set_cert_verify_callback", "libmono-btls-shared.so", nullptr, nullptr,
@@ -203,10 +220,10 @@ const RuntimeMarker kRuntimeMarkers[] = {
      "Dart AOT snapshot; a pure-Dart peerCertificate comparison would live here and no hook reaches it: set real_chain for the package. Plugin-based checks (http_certificate_pinning, ssl_pinning_plugin) are Java and are patched when present"},
     // Stacks that live in a library named after the app, found by a string they always carry.
     {"<app-private library>", SurfaceId::GO_TLS, Tier::COMPAT,
-     "Go crypto/tls statically linked (gomobile); verification and any VerifyPeerCertificate pin run inside Go code, no hook reaches them",
+     "Go crypto/tls of a release older than 1.18, or renamed by an obfuscator: trust_proxy_ca makes it accept the proxy, a pin written in Go stays",
      "crypto/tls: "},
     {"<app-private library>", SurfaceId::RUST_TLS, Tier::COMPAT,
-     "rustls without a built-in root list: it asks Android through rustls-platform-verifier (patched in the DEX), reads the system CA folder (set trust_proxy_ca), or has a verifier of its own, which no hook reaches",
+     "rustls of a release the verifier tables are not known for (0.20 to 0.23 are): if it reads the system CA folder trust_proxy_ca makes it accept the proxy, a pin written in Rust stays",
      "/rustls-"},
 };
 const size_t kRuntimeMarkerCount = sizeof(kRuntimeMarkers) / sizeof(kRuntimeMarkers[0]);

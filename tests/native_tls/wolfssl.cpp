@@ -75,4 +75,5 @@ int main(int, char** argv) {
             }
     }
     puts("test_native_tls: wolfSSL " LIBWOLFSSL_VERSION_STRING " ok");
+    return 0;
 }

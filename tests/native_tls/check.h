@@ -9,6 +9,11 @@
 #include "log/log.h"
 #include "tls/tls_hooks.h"
 
+#ifdef EXPORTED  // built as a library, run.c calls it
+#define main client_main
+extern "C" int main(int, char**);
+#endif
+
 namespace ph::log {
 void write(ipc::LogLevel, const char*, ...) {}
 }  // namespace ph::log
@@ -23,11 +28,18 @@ void write(ipc::LogLevel, const char*, ...) {}
         }                                                                    \
     } while (0)
 
-// What the hook manager does for one row, on this program's own import slot. The slot is bound by now
+// The client: this program, or the library it was built as.
+inline ph::got::Library client() {
+    static const char here = 0;
+    ph::got::Library self;
+    CHECK(ph::got::library_of(&here, &self) || ph::got::find_library(nullptr, &self), "no client");
+    return self;
+}
+
+// What the hook manager does for one row, on the client's own import slot. The slot is bound by now
 // (-z now), as bionic binds every import.
 inline void hook(const char* symbol, void* replacement, void** original) {
-    ph::got::Library self;
-    CHECK(ph::got::find_library(nullptr, &self), "no main program");
+    const ph::got::Library self = client();
     void** slot = ph::got::find_slot(self, symbol);
     CHECK(slot && *slot, "%s is not imported", symbol);
     *original = *slot;

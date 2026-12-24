@@ -13,8 +13,9 @@
 // knows, so host names, dates and signatures are still checked.
 //
 // The array is recognised by its shape, no string or symbol needed: at least MIN_RUN entries in a row
-// whose pointers lead to DER of exactly the length given. Not reached: a verifier the app wrote itself,
-// and a root the app reads from its own files.
+// whose pointers lead to DER of exactly the length given. A verifier the app wrote itself, or a root it
+// reads from its own files, is tls/rust_verifier.h's: it shows them the real chain. The list still matters
+// for a server whose real chain could not be fetched.
 namespace ph::rust_roots {
 
 // ABSENT: no such list. FAILED: there is one, but the proxy's CA is not known (real_chain is off).

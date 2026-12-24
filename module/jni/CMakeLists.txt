@@ -39,9 +39,12 @@ add_library(pinning_haters SHARED
     companion_net.cpp
     companion_relay.cpp
     tls/bundled_tls.cpp
+    tls/mbedtls_static.cpp
     tls/boringssl_table.cpp
     tls/openssl_table.cpp
     tls/rust_roots.cpp
+    tls/rust_verifier.cpp
+    tls/go_tls.cpp
     tls/mono_btls.cpp
     tls/unity_il2cpp.cpp
     tls/http_engine.cpp
