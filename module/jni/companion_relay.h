@@ -21,10 +21,13 @@ namespace ph::relay {
 
 enum class Log : uint8_t { OFF, FAILURES, ALL };
 
+// Told about each TLS connection that names its server, before the proxy is asked for it. Must not block.
+using OnTls = void (*)(const std::string& package, const std::string& host, uint16_t port);
+
 // Starts the listener for `uid`, or keeps the one it has when the proxy is the same. Returns its
 // address, "127.x.y.z:port", or an empty string when it could not listen. start and stop are called
 // with the caller's own lock held.
-std::string start(uid_t uid, const std::string& package, const std::string& proxy, Log log);
+std::string start(uid_t uid, const std::string& package, const std::string& proxy, Log log, OnTls on_tls = nullptr);
 // Stops listening. Connections already open are served to their end.
 void stop(uid_t uid);
 
@@ -36,6 +39,7 @@ bool client_hello(const uint8_t* p, size_t n, std::string* sni, std::string* alp
 // The Host header of a plain HTTP request, without its port; empty when there is none.
 std::string http_host(const uint8_t* p, size_t n);
 // Serves one connection, on the calling thread, until both sides are done. Closes `client`.
-void tunnel(int client, const std::string& ip, uint16_t port, const std::string& package, const std::string& proxy, Log log);
+void tunnel(int client, const std::string& ip, uint16_t port, const std::string& package, const std::string& proxy, Log log,
+            OnTls on_tls = nullptr);
 
 }  // namespace ph::relay

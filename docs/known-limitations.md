@@ -34,7 +34,8 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
 
 - The chain is fetched from the phone itself, not through the proxy: the server sees one more
   handshake, from the phone's own address. Mind it when the target allow-lists addresses or when
-  the server's logs matter.
+  the server's logs matter. With `redirect` this is every HTTPS server the app connects to, those of
+  its WebViews included; without it, only those whose certificates the app looks at.
 - A host that serves different certificates to different clients (RSA and ECDSA side by side) may
   hand the fetch a certificate other than the one the app pins. The check then fails as before.
 - A host the phone cannot reach directly gets no real chain; the proxy's stays visible and only

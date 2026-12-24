@@ -318,6 +318,17 @@ std::string redirect_remove_script(uid_t uid) {
     return buf;
 }
 
+// The app will want this server's real chain as soon as the proxy has answered it. Fetching it now, next
+// to the proxy's own connection, saves the app the wait, and servers it opens at the same time are
+// fetched at the same time. The config is read again, so a changed setting needs no new listener.
+void fetch_ahead(const std::string& package, const std::string& host, uint16_t port) {
+    config::Config cfg;
+    config::load(config::FILE, &cfg);
+    ipc::Decision d{};
+    config::decide(cfg, package.c_str(), &d);
+    if (d.target && (d.flags & FLAG_REAL_CHAIN)) chain::prefetch(host, port, cfg.real_chain_proxy);
+}
+
 // Brings the rules for `uid` in line with the config (no `redirect` → none) and returns the state
 // for the log. Called for every launch, so the common case, nothing configured and nothing
 // installed, must cost a map lookup and no process.
@@ -343,7 +354,7 @@ std::string sync_redirect(uid_t uid, const std::string& package, const config::P
     } else if (uid % AID_USER_OFFSET < AID_APP_START || uid % AID_USER_OFFSET > AID_APP_END) {
         state = "skipped(not an app uid)";
     } else {
-        std::string dest = rule.relay ? relay::start(uid, package, proxy, log) : "";
+        std::string dest = rule.relay ? relay::start(uid, package, proxy, log, fetch_ahead) : "";
         if (!rule.relay) {
             relay::stop(uid);
         } else if (dest.empty()) {

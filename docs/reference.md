@@ -323,7 +323,12 @@ that, so instead of patching the check, `real_chain` changes what it reads.
   `libssl.so`, which never goes through that slot.
 - The root companion fetches the chain: a direct TLS handshake from outside the app's uid (so the
   `redirect` rule does not catch it) to the same host name, using the platform BoringSSL. Cached for
-  an hour in the companion, once per host for the life of the app process.
+  an hour in the companion, and for the life of the process in the app.
+- With `redirect`, the fetch starts as soon as the app opens a connection, next to the proxy's own
+  connection to the server, and the fetches for several servers run side by side. This includes servers
+  that only a WebView talks to. Without `redirect` it starts when the app first looks at the certificates.
+- The first connection to a server still waits for the fetch when the proxy answers faster than the
+  server does. Measured on a link with 0.2 s to the server: 1.0 to 1.2 s once per server, then nothing.
 - The request goes down a pipe like log records. The answer is written into the app's own memory
   with `process_vm_writev`, because SELinux denies the app domain reading a zygote-created pipe
   (`avc: denied { read } ... tcontext=u:r:zygote:s0 tclass=fifo_file`). The target pid comes from
@@ -364,8 +369,8 @@ reach that code through tables of functions, which are data, and the module chan
 certificates: its list of trusted roots, the host name, and any pin it wrote. One thing cannot be shown
 that way. The proxy signs the handshake with its own key, so for that one step the proxy's certificate is
 put back. In Go this holds for `crypto/tls` in Go 1.18 and later, in Rust for rustls 0.20 to 0.23. The host is
-read from the proxy's certificate and the port is taken to be 443. An app with several first connections
-at once waits for the fetches in turn.
+read from the proxy's certificate and the port is taken to be 443. Without
+`redirect`, an app with several first connections at once waits for the fetches in turn.
 
 **Connections to a bare address** carry no server name. The host is then the first IPv4 address the
 proxy's certificate lists, which is the address the app dialled or, when the proxy copied the real
@@ -388,8 +393,10 @@ What each stack gets:
 The fetch is the feature's one cost: the phone connects to each server itself, outside the
 interception proxy, and the server sees that connection. `real_chain_proxy` sends the fetch through a
 plain HTTP proxy instead, which also serves a phone that has no route to the servers. A failed fetch
-is remembered for two minutes, and after three failures in a row nothing is fetched for two minutes,
-so a phone with no internet of its own does not make every first connection wait.
+is tried again after ten seconds, so one slow moment costs the app one request and not the server. The
+wait for a server that is not there is kept short in two ways: a server that made the app wait twice is
+tried again after two minutes, and after three servers in a row that could not be reached nothing is
+fetched for two minutes. So a phone with no internet of its own does not make every first connection wait.
 
 Other limits: engine sockets carry no fd, so their port is assumed to be 443. The companion looks
 names up with the phone's own resolver, so a name only the app can resolve (its own DNS over HTTPS, a

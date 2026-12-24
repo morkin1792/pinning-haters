@@ -24,6 +24,9 @@ namespace ph::chain {
 // `flags`/`flags2`: what the companion granted this process (Decision); other request kinds end the channel.
 void serve(int request_fd, int pid, unsigned uid, const char* package, const char* proxy, const char* redirect,
            uint8_t flags, uint32_t flags2);
+// Fetches the chain of host:port ahead of the app's question, on a thread of its own. The question then
+// finds the answer, or waits for the rest of this fetch. `proxy` as above.
+void prefetch(const std::string& host, uint16_t port, const std::string& proxy);
 // Does the package ship a library whose TLS trusts the system CA files directly (Go)?
 bool reads_system_ca_files(const char* package);
 // Does this Android carry its own Cronet (android.net.http.HttpEngine)?

@@ -45,7 +45,16 @@ add_executable(test_relay host/test_relay.cpp ${JNI}/companion_relay.cpp ${JNI}/
 target_include_directories(test_relay PRIVATE ${JNI})
 target_link_libraries(test_relay PRIVATE pthread)
 
-foreach(t test_dex_patcher test_got test_config test_boringssl_table test_self_remap test_unity_il2cpp test_mono_btls test_relay)
+add_library(ssl MODULE companion_chain/ssl.c)
+target_link_options(ssl PRIVATE -Wl,-soname,libssl.so)
+add_library(crypto MODULE companion_chain/ssl.c)
+target_link_options(crypto PRIVATE -Wl,-soname,libcrypto.so)
+add_executable(test_companion_chain host/test_companion_chain.cpp ${JNI}/companion_net.cpp)
+target_include_directories(test_companion_chain PRIVATE ${JNI})
+target_link_libraries(test_companion_chain PRIVATE pthread)
+add_dependencies(test_companion_chain ssl crypto)
+
+foreach(t test_dex_patcher test_got test_config test_boringssl_table test_self_remap test_unity_il2cpp test_mono_btls test_relay test_companion_chain)
     target_compile_options(${t} PRIVATE -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer -g)
     target_link_options(${t} PRIVATE -fsanitize=address,undefined)
 endforeach()

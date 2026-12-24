@@ -56,6 +56,7 @@ struct Listener {
     in_addr addr{};
     std::string endpoint, package, proxy;
     std::atomic<Log> log{Log::OFF};
+    OnTls on_tls = nullptr;
     std::atomic<int> open{0};
 };
 
@@ -166,7 +167,7 @@ void* serve(void* arg) {
     // The kernel's record of where the connection was going before the firewall rule changed it.
     if (getsockopt(a->client, SOL_IP, SO_ORIGINAL_DST, &dst, &len) == 0 && dst.sin_addr.s_addr != l.addr.s_addr &&
         inet_ntop(AF_INET, &dst.sin_addr, ip, sizeof(ip)))
-        tunnel(a->client, ip, ntohs(dst.sin_port), l.package, l.proxy, l.log);
+        tunnel(a->client, ip, ntohs(dst.sin_port), l.package, l.proxy, l.log, l.on_tls);
     else
         close(a->client);  // someone connected to the relay itself
     l.open--;
@@ -259,7 +260,8 @@ std::string http_host(const uint8_t* p, size_t n) {
     return "";
 }
 
-void tunnel(int client, const std::string& ip, uint16_t port, const std::string& package, const std::string& proxy, Log log) {
+void tunnel(int client, const std::string& ip, uint16_t port, const std::string& package, const std::string& proxy, Log log,
+            OnTls on_tls) {
     const time_t started = time(nullptr);
     const std::unique_ptr<uint8_t[]> first(new uint8_t[FIRST_MAX]);
     const size_t n = read_first(client, first.get(), FIRST_MAX);
@@ -279,6 +281,7 @@ void tunnel(int client, const std::string& ip, uint16_t port, const std::string&
     snprintf(where, sizeof(where), "relay: %s: %s:%u (%s, %s%s%.60s)", package.c_str(), name.c_str(), port,
              name == ip ? "no host name" : ip.c_str(), tls ? "tls" : "plain", alpn.empty() ? "" : " ", alpn.c_str());
 
+    if (on_tls && tls && name != ip) on_tls(package, name, port);
     std::string error;
     int status = 0;
     int server = net::connect_through(proxy, name, port, net::deadline_in(CONNECT_MS), &error, &status);
@@ -310,7 +313,7 @@ void tunnel(int client, const std::string& ip, uint16_t port, const std::string&
              static_cast<unsigned long long>(received), static_cast<long>(time(nullptr) - started), by_app ? "app" : "proxy", verdict);
 }
 
-std::string start(uid_t uid, const std::string& package, const std::string& proxy, Log log) {
+std::string start(uid_t uid, const std::string& package, const std::string& proxy, Log log, OnTls on_tls) {
     if (const auto it = g_listeners.find(uid); it != g_listeners.end()) {
         if (it->second->proxy == proxy) {
             it->second->log = log;
@@ -342,6 +345,7 @@ std::string start(uid_t uid, const std::string& package, const std::string& prox
     l->package = package;
     l->proxy = proxy;
     l->log = log;
+    l->on_tls = on_tls;
     auto* arg = new std::shared_ptr<Listener>(l);
     if (!spawn(accept_loop, arg)) {
         delete arg;

@@ -14,6 +14,7 @@ cmake --build "$here/build" -j"$(nproc)"
 "$here/build/test_unity_il2cpp"
 "$here/build/test_mono_btls" "$here/build"
 "$here/build/test_relay"
+"$here/build/test_companion_chain" "$here/build"
 "$here/http_engine/run.sh"
 shopt -s nullglob; "$here/conscrypt/run.sh" "$here"/../tools/reference-libs/conscrypt/*.jar; shopt -u nullglob
 shopt -s nullglob; "$here/native_tls/run.sh" /usr "$here"/../tools/reference-libs/native-tls/*; shopt -u nullglob

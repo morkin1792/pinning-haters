@@ -14,6 +14,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -24,6 +25,8 @@
 
 #include <iterator>
 #include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,11 +44,14 @@ namespace ph::chain {
 
 namespace {
 
-// A fetch that failed is not repeated for this long, and after a run of failures nothing is fetched
-// for a while: real_chain is on by default, and on a network where the phone reaches no server every
-// first connection would otherwise wait for a timeout.
-constexpr time_t FAILURE_TTL_S = 120;
-constexpr int FAILURES_BEFORE_PAUSE = 3;
+// The app waits while a chain is fetched, so failures are remembered, but only as long as they are worth
+// it: a slow moment must not cost an app its server for long. A server that made the app wait twice is
+// left alone for longer, and so is everything after several servers in a row that could not be reached:
+// real_chain is on by default, also on a network where the phone reaches nothing itself.
+constexpr time_t RETRY_S = 10;
+constexpr time_t LONG_RETRY_S = 120;
+constexpr long SLOW_MS = 1000;  // a failure that came sooner is no wait worth avoiding
+constexpr int UNREACHED_BEFORE_PAUSE = 3;
 constexpr time_t CACHE_TTL_S = 3600;  // ponytail: certificates rotate; an hour bounds a stale chain
 
 struct Ssl {
@@ -110,9 +116,43 @@ bool is_address(const std::string& host) {
     return inet_pton(AF_INET, host.c_str(), &address) == 1;
 }
 
-// [uint32 len][der]... leaf first, or empty when the server could not be reached.
-std::vector<uint8_t> fetch_chain(const std::string& host, uint16_t port, const std::string& proxy) {
+using Der = std::vector<uint8_t>;
+
+// The certificates the server on `fd` presents, leaf first; closes `fd`. `name` is null when the app would
+// not send one either.
+std::vector<Der> certificates_of(int fd, const char* name) {
+    // BoringSSL writes with write(): a server that hangs up in the middle would end this process, which
+    // serves every targeted app. Not every Zygisk host ignores the signal for its companions.
+    sigset_t pipe_signal;
+    sigemptyset(&pipe_signal);
+    sigaddset(&pipe_signal, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &pipe_signal, nullptr);
+    std::vector<Der> out;
+    void* ctx = g_ssl.SSL_CTX_new(g_ssl.TLS_method());
+    void* ssl = ctx ? g_ssl.SSL_new(ctx) : nullptr;
+    // BoringSSL's client default is SSL_VERIFY_NONE: the handshake completes whatever is presented.
+    if (ssl && (!name || g_ssl.SSL_set_tlsext_host_name(ssl, name) == 1) && g_ssl.SSL_set_fd(ssl, fd) == 1) {
+        // The result does not matter: a TLS 1.2 server that wants a client certificate ends the
+        // handshake after it has shown its own certificates.
+        g_ssl.SSL_connect(ssl);
+        if (const void* sk = g_ssl.SSL_get0_peer_certificates(ssl)) {
+            for (size_t i = 0, n = g_ssl.sk_num(sk); i < n; i++) {
+                const void* buf = g_ssl.sk_value(sk, i);
+                const uint8_t* der = g_ssl.CRYPTO_BUFFER_data(buf);
+                out.emplace_back(der, der + g_ssl.CRYPTO_BUFFER_len(buf));
+            }
+        }
+    }
+    if (ssl) g_ssl.SSL_free(ssl);
+    if (ctx) g_ssl.SSL_CTX_free(ctx);
+    close(fd);
+    return out;
+}
+
+// [uint32 len][der]... leaf first, or empty. `reached`: there was a connection to the server.
+std::vector<uint8_t> fetch_chain(const std::string& host, uint16_t port, const std::string& proxy, bool* reached) {
     std::vector<uint8_t> out;
+    *reached = false;
     pthread_once(&g_ssl_once, load_ssl);
     if (!g_ssl_ok) return out;
     // The app waits 8 s for the answer (tls/peer_chain.cpp); 6 s leaves room for the reply.
@@ -124,27 +164,15 @@ std::vector<uint8_t> fetch_chain(const std::string& host, uint16_t port, const s
         note("real_chain: %s", error.c_str());
         return out;
     }
-    void* ctx = g_ssl.SSL_CTX_new(g_ssl.TLS_method());
-    void* ssl = ctx ? g_ssl.SSL_new(ctx) : nullptr;
-    // BoringSSL's client default is SSL_VERIFY_NONE: the handshake completes whatever is presented.
+    *reached = true;
     // An address is never sent as a server name; without one the server presents what the app would get.
-    if (ssl && (is_address(host) || g_ssl.SSL_set_tlsext_host_name(ssl, host.c_str()) == 1) &&
-        g_ssl.SSL_set_fd(ssl, fd) == 1 && g_ssl.SSL_connect(ssl) == 1) {
-        if (const void* sk = g_ssl.SSL_get0_peer_certificates(ssl)) {
-            for (size_t i = 0, n = g_ssl.sk_num(sk); i < n; i++) {
-                const void* buf = g_ssl.sk_value(sk, i);
-                const uint32_t len = static_cast<uint32_t>(g_ssl.CRYPTO_BUFFER_len(buf));
-                if (out.size() + 4 + len > ipc::CHAIN_MAX) break;
-                const uint8_t* der = g_ssl.CRYPTO_BUFFER_data(buf);
-                out.insert(out.end(), reinterpret_cast<const uint8_t*>(&len), reinterpret_cast<const uint8_t*>(&len) + 4);
-                out.insert(out.end(), der, der + len);
-            }
-        }
+    for (const Der& der : certificates_of(fd, is_address(host) ? nullptr : host.c_str())) {
+        const auto len = static_cast<uint32_t>(der.size());
+        if (out.size() + 4 + len > ipc::CHAIN_MAX) break;
+        out.insert(out.end(), reinterpret_cast<const uint8_t*>(&len), reinterpret_cast<const uint8_t*>(&len) + 4);
+        out.insert(out.end(), der.begin(), der.end());
     }
     if (out.empty()) note("real_chain: %s:%u: TLS handshake failed or no chain presented", host.c_str(), port);
-    if (ssl) g_ssl.SSL_free(ssl);
-    if (ctx) g_ssl.SSL_CTX_free(ctx);
-    close(fd);
     return out;
 }
 
@@ -211,25 +239,10 @@ bool ca_from_proxy(const std::string& redirect, int timeout_ms, Ca* out) {
     int fd = net::connect_through(redirect, "example.com", 443, deadline, &error, &status);
     if (fd < 0 && status >= 0) fd = net::connect_proxy(redirect, deadline, &error);
     if (fd < 0) return false;
-    void* ctx = g_ssl.SSL_CTX_new(g_ssl.TLS_method());
-    void* ssl = ctx ? g_ssl.SSL_new(ctx) : nullptr;
-    bool found = false;
-    if (ssl && g_ssl.SSL_set_tlsext_host_name(ssl, "example.com") == 1 && g_ssl.SSL_set_fd(ssl, fd) == 1 &&
-        g_ssl.SSL_connect(ssl) == 1) {
-        if (const void* sk = g_ssl.SSL_get0_peer_certificates(ssl)) {
-            const size_t n = g_ssl.sk_num(sk);
-            if (n >= 2) {
-                const void* top = g_ssl.sk_value(sk, n - 1);
-                const uint8_t* der = g_ssl.CRYPTO_BUFFER_data(top);
-                out->der.assign(der, der + g_ssl.CRYPTO_BUFFER_len(top));
-                found = root_hash(out->der, &out->hash);
-            }
-        }
-    }
-    if (ssl) g_ssl.SSL_free(ssl);
-    if (ctx) g_ssl.SSL_CTX_free(ctx);
-    close(fd);
-    return found;
+    std::vector<Der> chain = certificates_of(fd, "example.com");
+    if (chain.size() < 2) return false;
+    out->der = std::move(chain.back());
+    return root_hash(out->der, &out->hash);
 }
 
 // Fallback: the CAs the user installed on the phone (Settings > Security > Install a certificate).
@@ -384,45 +397,58 @@ bool proxy_ca(pid_t pid, uid_t uid, const std::string& package, const std::strin
 }
 
 struct Cached {
-    time_t at;
+    time_t until;
     std::vector<uint8_t> chain;
 };
 pthread_mutex_t g_cache_lock = PTHREAD_MUTEX_INITIALIZER;
 std::map<std::string, Cached> g_cache;  // "host:port" → chain; an empty chain is a remembered failure
-int g_failures = 0;                     // consecutive failed fetches, any host
+std::set<std::string> g_running;        // keys being fetched now
+pthread_cond_t g_fetched = PTHREAD_COND_INITIALIZER;
+int g_unreached = 0;                    // servers in a row that kept the app waiting and never answered
 time_t g_paused_until = 0;
 std::string g_last_proxy;               // a changed proxy setting forgets the failures
 
 std::vector<uint8_t> chain_for(const std::string& host, uint16_t port, const std::string& proxy) {
     const std::string key = host + ":" + std::to_string(port);
-    const time_t now = time(nullptr);
     pthread_mutex_lock(&g_cache_lock);
+    while (g_running.count(key)) pthread_cond_wait(&g_fetched, &g_cache_lock);
+    const time_t now = time(nullptr);
     if (proxy != g_last_proxy) {
         g_last_proxy = proxy;
-        g_failures = 0;
+        g_unreached = 0;
         g_paused_until = 0;
         for (auto it = g_cache.begin(); it != g_cache.end();) it = it->second.chain.empty() ? g_cache.erase(it) : std::next(it);
     }
     const auto it = g_cache.find(key);
-    const bool fresh = it != g_cache.end() && now - it->second.at < (it->second.chain.empty() ? FAILURE_TTL_S : CACHE_TTL_S);
+    // The second half: a clock that was set back must not keep an entry for longer than intended.
+    const bool fresh = it != g_cache.end() && now < it->second.until && it->second.until - now <= CACHE_TTL_S;
+    const bool failed_before = it != g_cache.end() && it->second.chain.empty();
     if (fresh || now < g_paused_until) {
         std::vector<uint8_t> hit = fresh ? it->second.chain : std::vector<uint8_t>{};
         pthread_mutex_unlock(&g_cache_lock);
         return hit;
     }
+    g_running.insert(key);
     pthread_mutex_unlock(&g_cache_lock);
-    std::vector<uint8_t> chain = fetch_chain(host, port, proxy);
+    const long started = net::deadline_in(0);
+    bool reached;
+    std::vector<uint8_t> chain = fetch_chain(host, port, proxy, &reached);
+    const bool slow = net::deadline_in(0) - started >= SLOW_MS;
+    const time_t ttl = !chain.empty() ? CACHE_TTL_S : slow && failed_before ? LONG_RETRY_S : RETRY_S;
     pthread_mutex_lock(&g_cache_lock);
     if (g_cache.size() >= 512) g_cache.clear();  // ponytail: crude bound; an app naming endless hosts refills it
-    g_cache[key] = {now, chain};
-    if (!chain.empty()) {
-        g_failures = 0;
-    } else if (!is_address(host) && ++g_failures >= FAILURES_BEFORE_PAUSE) {
+    g_cache[key] = {time(nullptr) + ttl, chain};
+    g_running.erase(key);
+    pthread_cond_broadcast(&g_fetched);
+    if (reached) {
+        g_unreached = 0;
+    } else if (slow && !failed_before && !is_address(host) && ++g_unreached >= UNREACHED_BEFORE_PAUSE) {
         // Apps try lists of addresses, dead ones included: those say nothing about the phone's network.
-        g_failures = 0;
-        g_paused_until = now + FAILURE_TTL_S;
-        note("real_chain: %d fetches in a row failed; not fetching for %ld s (does the phone reach the internet? see real_chain_proxy)",
-             FAILURES_BEFORE_PAUSE, static_cast<long>(FAILURE_TTL_S));
+        // Nor does one server that is tried again and again.
+        g_unreached = 0;
+        g_paused_until = time(nullptr) + LONG_RETRY_S;
+        note("real_chain: %d servers in a row could not be reached; not fetching for %ld s (does the phone reach the internet? see real_chain_proxy)",
+             UNREACHED_BEFORE_PAUSE, static_cast<long>(LONG_RETRY_S));
     }
     pthread_mutex_unlock(&g_cache_lock);
     return chain;
@@ -515,6 +541,28 @@ bool write_remote(pid_t pid, uint64_t addr, const void* data, size_t len) {
     iovec local{const_cast<void*>(data), len};
     iovec remote{reinterpret_cast<void*>(addr), len};
     return process_vm_writev(pid, &local, 1, &remote, 1, 0) == static_cast<ssize_t>(len);
+}
+
+bool spawn(void* (*fn)(void*), void* arg) {
+    pthread_t t;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    const bool ok = pthread_create(&t, &attr, fn, arg) == 0;
+    pthread_attr_destroy(&attr);
+    return ok;
+}
+
+struct Server {
+    std::string host;
+    uint16_t port;
+    std::string proxy;
+};
+
+void* prefetch_thread(void* arg) {
+    const std::unique_ptr<Server> s(static_cast<Server*>(arg));
+    chain_for(s->host, s->port, s->proxy);
+    return nullptr;
 }
 
 void* serve_thread(void* arg) {
@@ -650,16 +698,16 @@ std::vector<uint8_t> interception_cas(unsigned uid, const std::string& redirect)
 
 void serve(int request_fd, int pid, unsigned uid, const char* package, const char* proxy, const char* redirect,
            uint8_t flags, uint32_t flags2) {
-    pthread_t t;
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
     auto* ch = new Channel{request_fd, static_cast<pid_t>(pid), static_cast<uid_t>(uid), package, proxy, redirect, flags, flags2};
-    if (pthread_create(&t, &attr, serve_thread, ch) != 0) {
+    if (!spawn(serve_thread, ch)) {
         delete ch;
         close(request_fd);
     }
-    pthread_attr_destroy(&attr);
+}
+
+void prefetch(const std::string& host, uint16_t port, const std::string& proxy) {
+    auto* s = new Server{host, port, proxy};
+    if (!spawn(prefetch_thread, s)) delete s;
 }
 
 }  // namespace ph::chain

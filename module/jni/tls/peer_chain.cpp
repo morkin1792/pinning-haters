@@ -13,6 +13,7 @@
 #include <pthread.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <map>
@@ -47,6 +48,12 @@ constexpr int TLSEXT_NAMETYPE_host_name = 0;
 
 constexpr int POLL_STEP_US = 2000;
 
+// How long "no chain" counts as an answer. The companion remembers failed fetches itself and answers
+// those at once, so when to try a server again is its decision and asking is cheap. A companion that
+// does not answer at all is left alone for longer, because each question costs REPLY_TIMEOUT_MS.
+constexpr time_t RETRY_S = 1;
+constexpr time_t RETRY_UNANSWERED_S = 120;
+
 int g_request_fd = -1;  // app → companion
 uint32_t g_next_id = 1;
 // The companion writes replies straight into this buffer (process_vm_writev); `id` lands last.
@@ -61,9 +68,13 @@ ReplyBuffer* g_reply = nullptr;
 pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_mutex_t g_wire = PTHREAD_MUTEX_INITIALIZER;
 
-// "host:port" → the real chain, or nullptr when the companion had none; "-:0" → the proxy's CAs. Never
-// freed: every TLS stack borrows these bytes exactly as it borrows a session's own chain.
-std::map<std::string, const RealChain*>* g_cache = nullptr;
+// "host:port" → the real chain, or nullptr when the companion had none; "-:0" → the proxy's CAs. A
+// chain is never freed: every TLS stack borrows these bytes exactly as it borrows a session's own.
+struct Answer {
+    const RealChain* chain;
+    time_t ask_again;  // without a chain: when the question may be asked again
+};
+std::map<std::string, Answer>* g_cache = nullptr;
 // The same chain as conscrypt's STACK_OF(CRYPTO_BUFFER), built on first use with its own functions.
 std::map<const RealChain*, const void*>* g_conscrypt_stacks = nullptr;
 
@@ -163,7 +174,8 @@ const void* conscrypt_stack(const RealChain* chain) {
 // Called with g_wire held. One request in flight at a time. The companion answers in order, so a
 // late reply to a request that timed out lands before the next one's and is told apart by id.
 // ponytail: the wait polls every 2 ms; it happens once per host and process, so no futex.
-const RealChain* fetch(uint16_t kind, const std::string& host, uint16_t port) {
+const RealChain* fetch(uint16_t kind, const std::string& host, uint16_t port, bool* answered) {
+    *answered = false;
     if (g_request_fd < 0) return nullptr;
     const ipc::ChainRequest rq{g_next_id++, static_cast<uint16_t>(host.size()), port,
                                reinterpret_cast<uint64_t>(g_reply), kind, 0, 0};
@@ -179,6 +191,7 @@ const RealChain* fetch(uint16_t kind, const std::string& host, uint16_t port) {
         }
         usleep(POLL_STEP_US);
     }
+    *answered = true;
     const uint32_t length = g_reply->hdr.length;
     if (length > ipc::CHAIN_MAX) return nullptr;
     const RealChain* chain = parse_chain(g_reply->body, length);
@@ -192,28 +205,40 @@ const RealChain* fetch(uint16_t kind, const std::string& host, uint16_t port) {
 // for those the port is assumed to be 443.
 uint16_t peer_port(const void* ssl) { return peer_port_of_fd(g_p.get_fd ? g_p.get_fd(ssl) : -1); }
 
-// One question to the companion, asked once per process.
+time_t seconds() {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec;
+}
+
+// Called with g_lock held.
+bool answer_known(const std::string& key, const RealChain** chain) {
+    const auto it = g_cache->find(key);
+    if (it == g_cache->end() || (!it->second.chain && seconds() >= it->second.ask_again)) return false;
+    *chain = it->second.chain;
+    return true;
+}
+
+// One question to the companion: asked once per process when there is a chain, now and then when not.
 const RealChain* ask(uint16_t kind, const char* host, uint16_t port) {
     if (!g_cache || !host || !*host || strlen(host) > ipc::CHAIN_HOST_MAX) return nullptr;
     std::string key(host);
     key += ':';
     key += std::to_string(port);
+    const RealChain* real = nullptr;
     pthread_mutex_lock(&g_lock);
-    auto it = g_cache->find(key);
-    const bool cached = it != g_cache->end();
-    const RealChain* real = cached ? it->second : nullptr;
+    bool known = answer_known(key, &real);
     pthread_mutex_unlock(&g_lock);
-    if (cached) return real;
+    if (known) return real;
     pthread_mutex_lock(&g_wire);
     pthread_mutex_lock(&g_lock);  // another thread may have fetched it while this one queued
-    it = g_cache->find(key);
-    const bool now_cached = it != g_cache->end();
-    if (now_cached) real = it->second;
+    known = answer_known(key, &real);
     pthread_mutex_unlock(&g_lock);
-    if (!now_cached) {
-        real = fetch(kind, host, port);
+    if (!known) {
+        bool answered;
+        real = fetch(kind, host, port, &answered);
         pthread_mutex_lock(&g_lock);
-        (*g_cache)[key] = real;
+        (*g_cache)[key] = {real, seconds() + (answered ? RETRY_S : RETRY_UNANSWERED_S)};
         pthread_mutex_unlock(&g_lock);
     }
     pthread_mutex_unlock(&g_wire);
@@ -274,7 +299,7 @@ void real_chain_init(int request_fd, bool real_chain) {
     if (request_fd < 0) return;
     g_reply = new ReplyBuffer{};
     if (!real_chain) return;
-    g_cache = new std::map<std::string, const RealChain*>();
+    g_cache = new std::map<std::string, Answer>();
     g_conscrypt_stacks = new std::map<const RealChain*, const void*>();
     boringssl_table::set_session_cache_hook(&static_session_cache_objects);
     openssl_table::set_connected_hook(&static_openssl_connected);

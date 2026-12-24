@@ -19,6 +19,8 @@ All notable changes to pinning-haters are recorded here. The format follows
 
 ### Changed
 
+- `real_chain` with `redirect`: the certificates of a server are fetched while the proxy connects to it, and
+  those of several servers at the same time. Until now the app waited for one after the other.
 - The proxy's CA is added to the system CA folder of a gomobile app by itself only when `real_chain` is off.
   Otherwise the app no longer needs it, and its mount list stays clean. `trust_proxy_ca` still forces it.
 - The help texts of the settings page follow.
@@ -34,6 +36,13 @@ All notable changes to pinning-haters are recorded here. The format follows
 
 ### Fixed
 
+- `real_chain`: one slow answer from a server no longer counts for the whole life of the app. The app kept
+  "no chain" until it was restarted, and the companion kept it for two minutes; a pin the app wrote itself
+  failed all that time. The fetch is now tried again after ten seconds.
+- `real_chain`: three servers that cannot be found (a blocked advertising host, for instance) no longer stop
+  the fetches for all others. Only servers that keep the app waiting count.
+- `real_chain`: a server that ends the handshake because it wants a client certificate still gives its own
+  certificates, and a server that hangs up in the middle of one cannot end the companion.
 - Test app: `webview` and `webview_certificate` could end with "no verdict after 25s" because the garbage
   collector took the WebView during the load, and `webview_certificate` could report the certificate of an
   earlier run because the page came from the WebView's cache.

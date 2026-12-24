@@ -91,9 +91,15 @@ static void put(int fd, const std::string& s) {
     }
 }
 
+static std::string g_told;  // by the relay about TLS connections
+static void on_tls(const std::string& package, const std::string& host, uint16_t port) {
+    g_told += package + " " + host + ":" + std::to_string(port) + "\n";
+}
+
 // Runs one connection of the app through the relay. `proxy_side` gets the listening socket.
 static void run(const std::function<void(int)>& app_side, const std::function<void(int)>& proxy_side, relay::Log log) {
     g_log.clear();
+    g_told.clear();
     const int l = socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in a{};
     socklen_t len = sizeof(a);
@@ -107,7 +113,7 @@ static void run(const std::function<void(int)>& app_side, const std::function<vo
         app_side(pair[0]);
         close(pair[0]);
     });
-    relay::tunnel(pair[1], "203.0.113.7", 443, "com.example.app", "127.0.0.1:" + std::to_string(ntohs(a.sin_port)), log);
+    relay::tunnel(pair[1], "203.0.113.7", 443, "com.example.app", "127.0.0.1:" + std::to_string(ntohs(a.sin_port)), log, on_tls);
     app.join();
     proxy.join();
     close(l);
@@ -136,7 +142,7 @@ int main() {
     // The normal case: CONNECT by name, then a megabyte each way at the same time, then the app closes
     // its sending side and still gets what the proxy sends after that.
     const std::string big_up(1 << 20, 'u'), big_down(1 << 20, 'd');
-    std::string connect, got_hello, got_up, got_down, tail;
+    std::string connect, told_first, got_hello, got_up, got_down, tail;
     run([&](int fd) {
             put(fd, full);
             std::thread reader([&] { got_down = read_n(fd, big_down.size()); });
@@ -148,6 +154,7 @@ int main() {
         [&](int l) {
             const int c = accept(l, nullptr, nullptr);
             connect = read_until(c, "\r\n\r\n");
+            told_first = g_told;
             put(c, "HTTP/1.1 200 Connection established\r\n\r\n");
             got_hello = read_n(c, full.size());
             std::thread reader([&] { got_up = read_n(c, big_up.size() + 1); });  // ends at the app's EOF
@@ -158,6 +165,7 @@ int main() {
         },
         relay::Log::ALL);
     CHECK(connect == "CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com:443\r\n\r\n");
+    CHECK(told_first == "com.example.app api.example.com:443\n" && g_told == told_first);
     CHECK(got_hello == full && got_up == big_up && got_down == big_down && tail == "bye");
     CHECK(logged("com.example.app: api.example.com:443 (203.0.113.7, tls h2,http/1.1)") && logged("closed by the app"));
 
@@ -170,7 +178,7 @@ int main() {
                 close(accept(l, nullptr, nullptr));
             }, relay::Log::FAILURES);
         CHECK(connect == "CONNECT 203.0.113.7:443 HTTP/1.1\r\nHost: 203.0.113.7:443\r\n\r\n");
-        CHECK(logged("refused CONNECT 203.0.113.7:443 (no HTTP answer)") && logged("no host name"));
+        CHECK(logged("refused CONNECT 203.0.113.7:443 (no HTTP answer)") && logged("no host name") && g_told.empty());
     }
 
     // Plain HTTP is asked for by its Host header.
@@ -183,7 +191,7 @@ int main() {
             put(c, "ok");
             close(c);
         }, relay::Log::FAILURES);
-    CHECK(connect.rfind("CONNECT plain.example:443 ", 0) == 0 && got_down == "ok" && g_log.empty());
+    CHECK(connect.rfind("CONNECT plain.example:443 ", 0) == 0 && got_down == "ok" && g_log.empty() && g_told.empty());
 
     // A listener that does not know CONNECT gets the connection as the app made it.
     run([&](int fd) { put(fd, full); got_down = read_n(fd, 2); },
