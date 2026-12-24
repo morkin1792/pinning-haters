@@ -4,9 +4,9 @@ See what an Android app sends over HTTPS, even when it pins its certificates.
 Install the module, pick the app, point it at your proxy.
 
 <p align="center">
-  <img src="docs/img/webui.png" alt="The module's settings page with one app targeted and a proxy address set" width="29%">
+  <img src="docs/img/webui.png" alt="The module's settings page: two example apps targeted, one opened to show its proxy address and options" width="25%">
   &nbsp;&nbsp;
-  <img src="docs/img/pinning.png" width="69%">
+  <img src="docs/img/pinning.png" alt="HTTP Toolkit's SSL Pinning Demo with every request green except the raw custom-pinned one, next to Burp showing the app's decrypted traffic" width="72%">
 </p>
 
 pinning-haters is a Zygisk module that turns off certificate pinning in the apps you choose.
@@ -20,8 +20,8 @@ pinning-haters is a Zygisk module that turns off certificate pinning in the apps
   library's code in memory with the file on disk finds nothing.
   [How that works](docs/detection-model.md).
 - **Covers what apps really use.** Platform trust and Network Security Config pins, custom
-  `TrustManager`s, TrustKit, OkHttp `CertificatePinner`, WebView, Flutter, Unity, Go, Rust, and OpenSSL,
-  BoringSSL, mbedTLS or wolfSSL bundled inside the app.
+  `TrustManager`s, TrustKit, OkHttp `CertificatePinner`, WebView, Cronet, Flutter, Unity, Go, Rust, and
+  OpenSSL, BoringSSL, mbedTLS or wolfSSL bundled inside the app.
 - **Brings the traffic to your proxy.** Flutter and most native code ignore the system proxy.
   Give such an app a proxy address and its traffic goes there, from outside the app: no proxy
   setting or VPN on the phone, and no CA certificate to install.
