@@ -232,7 +232,9 @@ and Rust's rustls live in libraries named after the app, so `kRuntimeMarkers` ca
 stack always embeds (`"crypto/tls: "`, `"/rustls-"`) and the manager reports every app-private
 library whose readable segments contain it (`got::segments_contain`, memmem, milliseconds for a
 40 MB library). Pick a needle the stack cannot ship without; a crate path or an error prefix is
-better than a word. A marker is skipped when a table row of the same surface already found something.
+better than a word. A marker is skipped when a table row of the same surface already
+found something, so these two only appear for releases that `tls/go_tls.cpp` and `tls/rust_verifier.cpp` do
+not know.
 
 ## Adding a `SurfaceId`
 

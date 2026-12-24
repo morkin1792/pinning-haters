@@ -240,7 +240,8 @@ test app talks to `untrusted-root.badssl.com` directly, whose root is in no stor
 
 **First Android 16 device, 2026-11-02: Mi 9T, custom ROM on API 36, KernelSU + SUSFS, Zygisk Next
 1.5.0** (with Vector, Play Integrity Fix, Zygisk Assistant and a TEE simulator also installed).
-Fresh install from the release zip through `ksud module install`.
+Fresh install from the release zip through `ksud module install`. Version 0.3.0 passed the whole device
+matrix on the same phone on 2026-12-23 (`docs/device-matrix.md`).
 
 - Test app, targeted, no proxy, straight to `untrusted-root.badssl.com`: `custom_trustmanager`,
   `nsc_pins`, `okhttp_pinner`, `untrusted_chain`, `static_openssl` (3.4.1, both
@@ -309,7 +310,8 @@ proxy cleared, targeted at `max`. Kernel 4.14, no IPv6 NAT table.
 | rules across a Wi-Fi off/on cycle | unchanged (checked with hand-installed rules of the same shape) |
 | errno seen by the sender | UDP 443 over IPv4: `ECONNREFUSED`, same as a closed port; TCP 443 over IPv6: `ECONNREFUSED`; UDP 443 over IPv6: `EPERM` |
 
-Not covered: KernelSU and Magisk as hosts, a network with global IPv6, a kernel with IPv6 NAT.
+KernelSU as the host was covered later (2026-12-23, Android 13, `docs/device-matrix.md`). Not covered:
+Magisk, a network with global IPv6, a kernel with IPv6 NAT.
 
 2026-11-12, same device, redirect pointed at a Burp listener **without** "Support invisible
 proxying": the TCP rule is hit once, the connection stays established, the Flutter button never
@@ -342,14 +344,17 @@ cell as expected, the same table as without it (`docs/device-matrix.md`).
 | an app with Cronet and OkHttp moved to other packages | `cronet_pins applied=2/2`, `okhttp_pinner applied=3/4` and `2/3`; its traffic flows. Which requests used the moved Cronet was not separated |
 | the DEX files of 83 apps, offline | no crash, every matched method patched; 56 apps have a `HostnameVerifier.verify`, 26 of them only reached since the class name stopped mattering |
 
-Not covered: KernelSU and Magisk as hosts, Android 17, an intercepting proxy other than Burp.
+KernelSU as the host was covered later (2026-12-23, Android 13 and 16, `docs/device-matrix.md`). Not covered:
+Magisk, Android 17, an intercepting proxy other than Burp.
 
 ### The WebUI app list (2026-11-12, Redmi K20, API 30, APatch 11039)
 
 `apps.dex` under `app_process` as root, from the manager's `ksu.exec`: 77 user apps with labels,
 versions and icons in about 2 s on the first run and 0.4 s with the icons cached; 324 packages with
 "Include system apps". Names, versions and icons render in the APatch WebView; search, the per-app
-panel and the info dialogs work there. Not covered: KernelSU's manager, any other Android version.
+panel and the info dialogs work there. On Android 13 the list, the search and the per-app panel also work
+in KernelSU's manager, and on Android 16 in KernelSU-Next's (2026-12-23). Not covered: the other Android
+versions.
 
 ### A protection SDK versus the deferred-load edge (2026-11-03, Mi 9T, API 36)
 

@@ -14,6 +14,10 @@ about 420 KiB, and the Zygisk host's, about 1.2 MiB). Its function-hook scan (GO
 FD-backed code, loader visibility, Zygisk heuristics, mounts and threads come out the same as
 untargeted. Everything else it reports (bootloader, mounts, SELinux, root manager) is the device.
 
+Counted again on 2026-12-23 on Android 16 with Zygisk Next 1.5.0, from `/proc/<pid>/maps`: an untargeted
+process has no such region, a targeted one exactly these two (476 KiB and 1.26 MiB). The test app's
+`exec_bytes` line prints the count.
+
 Options, none taken yet:
 - **Look like ART's JIT cache.** Duck exempts executable regions named like ART's code cache
   (`[anon:dalvik-jit-code-cache]`, `/memfd:jit-cache`); naming ours that way (`prctl(PR_SET_VMA,
@@ -23,6 +27,13 @@ Options, none taken yet:
 - **Fewer regions.** The host's region exists because our library stays loaded; whether Zygisk Next
   still needs its own text after specialization decides whether it can go.
 - **No resident code.** Every hook points into our code, so this means no hooks; not an option.
+- **Hide them from the kernel side (SUSFS).** Some root kernels carry [SUSFS](https://gitlab.com/simonpunk/susfs4ksu),
+  whose `add_sus_map` leaves the mappings of a chosen file out of `/proc/<pid>/maps`. That needs our code in
+  a file again. Tried on the Android 16 phone with an ordinary library: the command was accepted and the app
+  still saw the mapping. The kernel applies it only to processes it marks as unmounted, and this one
+  marks isolated processes only. When it does not apply, the app would read our file's path, which is much
+  worse than a region with no name. So it could only be used with a check inside the app and a way back.
+  It is environment hiding with the kernel's help, so it belongs in rootcheck-haters.
 
 ## 1. Plaintext tap: read and replace the data before it is encrypted
 
@@ -55,7 +66,8 @@ timing of blocking and non-blocking sockets, one relay connection per app connec
 traces in the app (sockets or pipes to the relay). It would be a per-app mode for the cases the
 normal way cannot reach, not a replacement.
 
-**Before starting.** Evidence from the app survey that such apps matter in practice (hardware-key
+**Before starting.** To be picked up together with the review of Re:Encrypt (section 2). Evidence from the app
+survey that such apps matter in practice (hardware-key
 mutual TLS, fingerprinting servers). A read-only first step is cheap: BoringSSL can be asked for
 session keys (`SSL_CTX_set_keylog_callback` is an import of `libjavacrypto.so`), which decrypts a
 packet capture without any proxy.
@@ -99,8 +111,21 @@ the tables deliberately do not carry. See "Why the recipe system might never be 
 
 ## 4. Chromium that is not in the app's own DEX
 
-Done, pending device checks: `android.net.http.HttpEngine` (surface `http_engine`) and the Cronet that
-Google Play Services delivers (surfaces `chromium` for trust and `cronet` for pins).
+Done: `android.net.http.HttpEngine` (surface `http_engine`), verified on Android 13 and 16. Done, pending a
+device check: the Cronet that Google Play Services delivers (surfaces `chromium` for trust and `cronet` for
+pins).
+
+## 5. HTTP/3, IPv6 and the builds left out
+
+- **HTTP/3.** `redirect` blocks UDP port 443 for the app, and every client seen so far falls back to HTTP/2
+  over TCP. Reading HTTP/3 itself needs a proxy that speaks it on a redirected UDP port. Worth doing when an
+  app turns up that has no fallback.
+- **IPv6.** Blocked for the app, which then uses IPv4. Redirecting it needs IPv6 NAT, which many phone
+  kernels are built without. Worth doing for an app that only has IPv6 servers.
+- **TLS builds the tables do not reach.** mbedTLS 4 linked in with its functions hidden, a wolfSSL hidden on
+  purpose, Go before 1.18 or renamed by garble, rustls 0.24 (not released yet). Each waits for an app that
+  ships it.
+- **32-bit ARM** is not planned.
 
 ## 6. Gaps from the external review (2026-12-19)
 

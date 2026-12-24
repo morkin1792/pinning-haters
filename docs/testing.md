@@ -85,13 +85,15 @@ What runs, in order:
    `tls/conscrypt_chain.cpp`; the session must show the chain a stand-in for the companion returns, and
    the served one when that has none. The runner passes `tools/reference-libs/conscrypt/*.jar`
    (gitignored): `conscrypt-openjdk-uber` 2.5.2 and 2.10.0, which CI downloads from Maven Central.
-11. `tests/native_tls/run.sh`: a client on shared mbedTLS and one on shared wolfSSL connect to a local
+11. `tests/native_tls/run.sh`: a client on mbedTLS and one on wolfSSL connect to a local
    server with a certificate signed by nobody they trust, for another host name, over TLS 1.2 and 1.3,
    with no pin, a pin callback in the configuration and one on the connection. All are refused without
    the hooks and accepted with them. The runner uses the packages of the system (`libmbedtls-dev`,
    `libwolfssl-dev`; CI installs them) and any install prefix under `tools/reference-libs/native-tls/`
    (gitignored). Run by hand on mbedTLS 2.28.8, 2.28.10, 3.6.0, 3.6.5 and 4.3.0 and on wolfSSL 4.8.1,
-   5.6.6, 5.9.1 and 5.9.6. For OpenSSL (`libssl-dev`), the same script checks `real_chain` in the case of a
+   5.6.6, 5.9.1 and 5.9.6. Where the prefix has static libraries too, the same clients run with the library
+   linked into them, once with its functions exported and, for mbedTLS, once with them hidden
+   (`tls/mbedtls_static.cpp`; by hand on 2.7.19, 2.16.12, 2.28.10, 3.0.0, 3.6.0 and 3.6.4). For OpenSSL (`libssl-dev`), the same script checks `real_chain` in the case of a
    linked-in OpenSSL: after each handshake, new or resumed, the certificate getters must return the chain a
    stand-in for the companion returns. Run by hand on 1.1.1w, 3.0.16, 3.4.1, 4.0.4 and 4.1.0. The same
    OpenSSL builds check the WebView part (`tls/webview_cert.cpp`): the real certificate comes back on the
@@ -102,6 +104,14 @@ What runs, in order:
    server whose certificate comes from a test CA. Refused before `tls/rust_roots.cpp` runs and when it
    only knows another CA, accepted once it knows the right one. Needs `cargo` (on CI's runners); skipped
    without it. The crate versions are pinned in `Cargo.lock`.
+
+13. `tests/rust_tls/run.sh`: rustls clients whose verifier must see the real server's certificates
+   (`tls/rust_verifier.cpp`), with rustls 0.20.9, 0.21.12, 0.22.4 and 0.23.49 over TLS 1.2 and 1.3. The
+   library is arm64 only, so this needs an arm64 machine or a phone (`ANDROID_SERIAL` and
+   `ANDROID_NDK_HOME`); elsewhere it is skipped, as it is without `cargo`.
+14. `tests/go_tls/run.sh [release ...]`: the same for Go's `crypto/tls` (`tls/go_tls.cpp`): Go's own check
+   with roots of the app's, pins in `VerifyPeerCertificate`, in `VerifyConnection` and after the
+   handshake. Same conditions as 13, with `go`. Run by hand on nine releases from 1.18 to 1.26.
 
 `ALL HOST TESTS PASSED` is the success line. CI runs this and the contract check in
 `.github/workflows/contract.yml` on every push.
@@ -125,10 +135,10 @@ NeoZygisk is API-compatible with ZygiskNext for our purposes and may substitute 
 |---|---|---|---|
 | Android 11 (API 30) | pending | pending | **passed 2026-10-25** (Redmi K20, APatch + Zygisk Next; test app through Burp, all expected verdicts, `exec_bytes PASS`, dexopt survival, WebUI read/write/log viewer in the APatch manager, HTTP Toolkit SSL Pinning Demo 5/5 pinned surfaces flipped through Burp, WebView against an untrusted root passes with no CA); **v0.3.0 passed 2026-12-23** (same phone, [full matrix](device-matrix.md#results), `exec_bytes PASS` over 283 mappings) |
 | Android 12 (API 31) | pending | pending | pending |
-| Android 13 (API 33) | pending | pending | pending |
+| Android 13 (API 33) | pending | **v0.3.0 passed 2026-12-23** (POCO F3, KernelSU with BreZygisk, a ReZygisk fork, in place of Zygisk Next; [full matrix](device-matrix.md#results), `exec_bytes PASS` over 356 mappings, client-certificate export, WebUI read/write in the KernelSU manager) | pending |
 | Android 14 (API 34) | pending | pending | pending |
 | Android 15 (API 35) | pending | pending | pending |
-| Android 16 (API 36) | pending | **passed 2026-11-02/03** (Mi 9T custom ROM, KernelSU + SUSFS, Zygisk Next 1.5.0; test app with no proxy straight to an untrusted root: every expected verdict incl. WebView and OpenSSL 3.4.1 through both tables, `exec_bytes PASS` over 380 mappings; Flutter swap applied in a real app; `bg-dexopt` survival: artifacts regenerated with `pm compile`, `oat_evicted=2` at the next launch, `okhttp_pinner` PASS; a React Native app with a protection SDK targeted through Burp; launch-churn stability runs clean, 20-minute 60-second-interval run on the release candidate) | pending |
+| Android 16 (API 36) | pending | **passed 2026-11-02/03** (Mi 9T custom ROM, KernelSU + SUSFS, Zygisk Next 1.5.0; test app with no proxy straight to an untrusted root: every expected verdict incl. WebView and OpenSSL 3.4.1 through both tables, `exec_bytes PASS` over 380 mappings; Flutter swap applied in a real app; `bg-dexopt` survival: artifacts regenerated with `pm compile`, `oat_evicted=2` at the next launch, `okhttp_pinner` PASS; a React Native app with a protection SDK targeted through Burp; launch-churn stability runs clean, 20-minute 60-second-interval run on the release candidate); **v0.3.0 passed 2026-12-23** (same phone, now KernelSU-Next: [full matrix](device-matrix.md#results), `exec_bytes PASS` over 377 mappings, WebUI in the KernelSU-Next manager) | pending |
 
 **`tools/device_test.sh`** wraps the per-device steps below so the matrix can be re-run on a new phone
 in minutes: `install` (through a new inode, then reboot and unlock), `config`, `log`, `testapp`

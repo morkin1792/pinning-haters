@@ -20,8 +20,8 @@ pinning-haters is a Zygisk module that turns off certificate pinning in the apps
   library's code in memory with the file on disk finds nothing.
   [How that works](docs/detection-model.md).
 - **Covers what apps really use.** Platform trust and Network Security Config pins, custom
-  `TrustManager`s, TrustKit, OkHttp `CertificatePinner`, WebView, Flutter, and OpenSSL or BoringSSL
-  bundled inside the app.
+  `TrustManager`s, TrustKit, OkHttp `CertificatePinner`, WebView, Flutter, Unity, Go, Rust, and OpenSSL,
+  BoringSSL, mbedTLS or wolfSSL bundled inside the app.
 - **Brings the traffic to your proxy.** Flutter and most native code ignore the system proxy.
   Give such an app a proxy address and its traffic goes there, from outside the app: no proxy
   setting or VPN on the phone, and no CA certificate to install.
@@ -61,7 +61,7 @@ Magisk has no module pages, so there you write the same choices to
 ## What you need
 
 - Android 11 to 16, arm64.
-- Root with Zygisk: KernelSU or APatch with Zygisk Next, or Magisk 26 and later.
+- Root with Zygisk: KernelSU or APatch with Zygisk Next or ReZygisk, or Magisk 26 and later.
 
 ## What it does not do
 
@@ -70,8 +70,8 @@ Magisk has no module pages, so there you write the same choices to
 - **Beat every protection.** An app with its own tamper detection can still notice the module or
   refuse to run. The default mode is quiet, not invisible; [docs/threat-model.md](docs/threat-model.md)
   says what detects it.
-- **Reach every runtime.** Pinning written in Go or Rust code, and checks backed by hardware, are
-  out of reach today. The full list is in [docs/known-limitations.md](docs/known-limitations.md).
+- **Reach every check.** Checks backed by hardware, apps for 32-bit ARM and some rare builds of a TLS
+  library are out of reach. The full list is in [docs/known-limitations.md](docs/known-limitations.md).
 
 ## Check that it worked
 
@@ -89,9 +89,10 @@ normal: the app does not ship that library. Every line is explained in
 
 ## Status
 
-**v0.3.0, pre-release (2026-12-23).** Verified on Android 11 (APatch + Zygisk Next). The last version
-that ran on Android 16 (KernelSU + Zygisk Next) was 0.1.0, so everything added since has run on the
-Android 11 device only. Android 12 to 15 and Magisk as a host are untested. The full record is in
+**v0.3.0, pre-release (2026-12-23).** Verified on Android 11 (APatch + Zygisk Next), Android 13
+(KernelSU + a ReZygisk fork) and Android 16 (KernelSU-Next + Zygisk Next), with the same results. Go, pins
+written in Rust and a linked-in mbedTLS came after 0.3.0 and are listed in the
+[changelog](CHANGELOG.md). Android 12, 14 and 15 and Magisk as a host are untested. The full record is in
 [docs/android-versions.md](docs/android-versions.md), and what still waits for a phone is listed in
 [docs/device-matrix.md](docs/device-matrix.md#pending-checks).
 

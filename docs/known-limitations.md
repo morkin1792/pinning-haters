@@ -43,10 +43,11 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
 
 ## Chromium outside the app's own DEX
 
-- **`android.net.http.HttpEngine`** (Android 14 and later) is Cronet as part of the system. It is
-  covered (`http_engine` in `docs/coverage.md`) but has not been seen working on a device yet. It
-  needs the proxy's CA: from the proxy set in `redirect`, which must be running when the app starts,
-  or from the phone's user certificates. Without one the app keeps refusing the proxy.
+- **`android.net.http.HttpEngine`** (Android 14 and later, 13 with an updated system module) is
+  Cronet as part of the system. It is covered (`http_engine` in `docs/coverage.md`) and verified on
+  Android 13 and 16. It needs the proxy's CA:
+  from the proxy set in `redirect`, which must be running when the app starts, or from the phone's
+  user certificates. Without one the app keeps refusing the proxy.
 - **Cronet delivered by Google Play Services** is covered (`chromium` and `cronet` in
   `docs/coverage.md`). The patches were checked against the files of one version (160); it has not been
   seen working on a device yet.
@@ -83,12 +84,21 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   TLS written in C# (BouncyCastle) is reached in Unity only. .NET 6 and later use Android's TLS, where
   .NET reads its own verdict again after the handshake; there `real_chain` (on by default) is what
   makes a pin in C# pass.
-- **Pins written in Go or Rust.** `crypto/tls` in a gomobile library and rustls in a Rust library verify
-  inside their own code, with no symbol and no table to reach. What they *trust* can be changed: the
-  system CA folder (`trust_proxy_ca`, automatic for gomobile), a public root list compiled into a Rust
-  library, and `rustls-platform-verifier`, whose check is Java. A pin in a `VerifyPeerCertificate` or
-  `ServerCertVerifier` of the app's own stays, and so does a private root the app embeds or reads from its
-  files. `compat`, Phase 2. Reported as `go_tls` and `rust_tls`, with the library named.
+- **Go and Rust** are covered, pins of the app's own included, by showing their code the real server's
+  certificates. What stays out:
+  - Everything there needs `real_chain`. With it off, or for a server the companion cannot reach, Go refuses
+    the proxy unless `trust_proxy_ca` is on, and Rust unless its roots are a list the module can change. A
+    pin then stays.
+  - Go before 1.18, and Go builds that rename their functions on purpose (garble). Go's compressed
+    certificates, which only the `utls` library asks for.
+  - rustls before 0.20 and after 0.23. QUIC in either language, which `redirect` blocks anyway.
+  - The server is asked on port 443, because neither stack knows its port at that point. A server on another
+    port that has other certificates there is shown wrongly, or not at all.
+  - An app that prints the certificates Go gives its callback sees up to three more than the server sent. In
+    Rust, the list read after the handshake has the length of the proxy's list, with the real
+    certificates in it.
+  - The first connection to each server waits for the fetch, up to 8 seconds when the server does not
+    answer.
 - **Flutter's own TLS** (`dart:io` over the BoringSSL built into `libflutter.so`, hidden visibility,
   no exported `SSL_*`) is reached at `max` through a pointer swap in BoringSSL's
   `ssl_crypto_x509_method` table, located by heuristic. Reported as `flutter`. Two things the module
@@ -117,7 +127,7 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   `SSL_set_verify` / `SSL_get_verify_callback` / `SSL_set_verify_result` (hidden visibility, a
   version script) reports `static_openssl present=yes reachable=no reason=pattern_not_found`; that
   needs an inline hook (`balanced`, not shipped). Same for any library whose verify calls do not
-  cross a library boundary and is neither BoringSSL nor OpenSSL. An app that checks the chain itself
+  cross a library boundary and that is none of BoringSSL, OpenSSL, mbedTLS, Go and rustls. An app that checks the chain itself
   after the handshake (`SSL_get_peer_certificate` plus a digest compare) sees the real server's certificates with `real_chain`,
   under the same condition: the build keeps its exports. `SSL_get0_verified_chain` still shows the proxy's.
 - **Apps on adopted storage** (`/mnt/expand/<uuid>/`) are not evicted by the companion and are
@@ -131,9 +141,12 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   library and its caller another one. With libcurl linked into its caller there is no import to
   rewrite and curl still compares the key itself. It then passes with `real_chain`, which shows curl the
   real server's key; without `real_chain`, or with a linked-in OpenSSL that hides its exports, it fails.
-- **mbedTLS and wolfSSL.** Covered when the app ships them as libraries of their own. Linked into the
-  app's library there is no import to rewrite. A pin the app compares by hand after the handshake
-  (`mbedtls_ssl_get_peer_cert`, `wolfSSL_get_peer_certificate`) still sees the proxy's certificate.
+- **mbedTLS and wolfSSL.** Covered as libraries of their own and linked into the app's library. Not
+  covered: an mbedTLS 4 linked in with its functions hidden (its key tables have no function that runs at
+  the right moment), one built with `MBEDTLS_PK_USE_PSA_EC_DATA` when the server's key is not RSA, and a
+  wolfSSL whose functions were hidden on purpose, which its build does not do by itself. A pin the app
+  compares by hand after the handshake (`mbedtls_ssl_get_peer_cert`, `wolfSSL_get_peer_certificate`) still
+  sees the proxy's certificate; one in a verify callback is replaced and passes.
 - **TLS written in Java or Kotlin.** BouncyCastle is found by a method name and a type of the library,
   so a build that minified those names is not found (Ktor is, by its error message). For both, the
   app's own check does not run, unlike with Android's TLS; code that waits for its own check to have
@@ -194,9 +207,10 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
   notice. See `docs/threat-model.md`.
 - **One extra file descriptor** in the target process while logging is enabled.
 - **`redirect` covers IPv4, TCP ports 80 and 443 and the ports you add.** HTTP/3 and IPv6 are
-  blocked for that app rather than intercepted, other ports are left alone, and the app loses HTTP and
-  HTTPS while the proxy is unreachable. Verified on Android 11 (APatch + Zygisk Next); KernelSU and
-  Magisk as hosts are untested for this key.
+  blocked for that app rather than intercepted
+  ([backlog](backlog.md#5-http3-ipv6-and-the-builds-left-out)), other ports are left alone, and the app loses HTTP and
+  HTTPS while the proxy is unreachable. Verified on APatch and KernelSU; Magisk
+  as a host is untested for this key.
 - **The relay lives in the module's root process.** If that process dies, the redirected app has no
   HTTP or HTTPS until it is opened again. It serves at most 1024 connections per app at a time, one
   thread each.
@@ -207,7 +221,10 @@ Plain-language costs and trade-offs of every option are in [tradeoffs.md](tradeo
 
 - **The host does not hide itself.** Zygisk Next 1.4.5 keeps `libzygisk.so` mapped by path in every
   process where a module stays loaded. `hide.self_remap` moves both that library and the module's own
-  into anonymous memory; with it off, both paths are readable in the app's memory map.
+  into anonymous memory; with it off, both paths are readable in the app's memory map. Zygisk Next 1.5.0
+  can load modules into anonymous memory by itself (`znctl memory-type anonymous`). Either way two unnamed
+  executable regions remain, and a strict detector can count them
+  ([backlog](backlog.md#0-what-a-detector-still-sees-anonymous-executable-memory)).
 - **`max` is quiet, not invisible.** GOT snapshot comparison, in-memory-DEX versus APK-DEX
   comparison and noticing missing oat artifacts all work against it. RASP products (Promon SHIELD,
   Talsec, Appdome, Build38, V-Key, DexProtector) are not engaged in Phase 1. Expect banking,

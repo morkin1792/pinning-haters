@@ -41,7 +41,7 @@ look.
 | Exposure | How it would be noticed | Notes |
 |---|---|---|
 | Rewritten GOT slots in `libdexfile.so`, `libjavacrypto.so`, `libnativeloader.so`, `libart.so`, `libartbase.so` | Snapshot the GOT at load and re-read it; or check that each slot points inside the expected provider library (`libz.so`, the conscrypt `libssl.so`, `libdl.so`, `libc.so`). Ours point into our `.so`. | Primitive 3 on the ranking. Rare in the wild. |
-| Rewritten GOT slots in app-private libraries (only when the app bundles TLS) | Same, and app libraries are the first thing a scanner walks. | Primitive 4. Used only where no system-library edge exists. |
+| Rewritten GOT slots and function tables in app-private libraries (only when the app bundles TLS: BoringSSL, OpenSSL, mbedTLS, wolfSSL, Go, rustls) | Same, and app libraries are the first thing a scanner walks. | Primitive 4. Used only where no system-library edge exists. |
 | Modified `insns[]` in the app's in-memory DEX | Compare the in-memory DEX with the APK's DEX (hash the mapped DEX, or re-read the APK entry and diff). The header checksum still matches the APK; the instruction bytes of patched methods do not. | Primitive 1. Effectively never seen. |
 | Absent oat artifacts | `stat` the package's `base.odex`/`base.vdex`; notice the app is running interpreted/JIT when it should have AOT code; notice startup time. | Primitive 2. The one side effect of companion-side work that is visible from inside the process. |
 | An extra pipe descriptor (only with `log.enabled`) | Enumerate `/proc/self/fd`; find a pipe the app did not open. | Off by default. With logging off no descriptor of ours survives `preAppSpecialize`. |

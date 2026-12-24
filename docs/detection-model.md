@@ -37,18 +37,18 @@ implemented.
 - Our `.so`, mapped, but as four anonymous regions: after the hooks are in, the module copies its
   own pages into anonymous memory and `mremap`s them over the originals (`hide.self_remap`, default
   on; Magisk Zygisk's `remap_all` technique). Same addresses, so every GOT slot that points into us
-  keeps working; nothing outside our mapping is touched. What remains visible is the host's: Zygisk
-  Next 1.4.5 keeps `/data/adb/modules/zygisksu/lib64/libzygisk.so` mapped by path in every process
-  where a module stays loaded, and that is what a maps walk finds now. On Zygisk Next the module is
-  loaded by the host's own linker, so `dl_iterate_phdr` never listed us; on a bionic-loaded host the
-  soinfo entry would still name the path (the init log says which case applies). An anonymous
+  keeps working. The host's own library (Zygisk Next's `libzygisk.so`), which stays mapped by path
+  because a module stays loaded, gets the same treatment. What a maps walk still finds is two executable
+  regions without a name, ours and the host's ([backlog](backlog.md#0-what-a-detector-still-sees-anonymous-executable-memory)).
+  On Zygisk Next the module is loaded by the host's own linker, so `dl_iterate_phdr` never listed us; on
+  a bionic-loaded host the soinfo entry would still name the path (the init log says which case applies). An anonymous
   executable region is itself a weaker signal that a RASP can look for.
 - A handful of rewritten GOT slots in ART APEX, conscrypt APEX and bionic libraries: `adler32` in
   `libdexfile.so`, `SSL_set_custom_verify` in `libjavacrypto.so`, `__loader_dlopen` and
   `__loader_android_dlopen_ext` in `libdl.so`, and the `stat`/`open`/`access` imports of the ART
   libraries that carry them.
-- Rewritten GOT slots in app-private libraries only if the app bundles its own `libssl`/`libcrypto`
-  consumers.
+- Rewritten GOT slots, and swapped pointers in RELRO tables, in app-private libraries only if the app
+  bundles its own TLS (BoringSSL, OpenSSL, mbedTLS, wolfSSL, Go, rustls).
 - Modified instruction bytes inside the app's own in-memory DEX, for the methods in the Java target
   table that the app actually ships.
 - With logging enabled: one extra socket file descriptor, open to the companion.

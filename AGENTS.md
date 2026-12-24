@@ -1480,8 +1480,35 @@ trusts comes from one of three places, and each is data or Java:
 - **The system CA folder** (`rustls-native-certs`): `trust_proxy_ca` answers it. Not automatic, because the
   mount is decided at start-up by library name and a Rust library is named after its app.
 
-Not reached: a `ServerCertVerifier` the app wrote, and a root it embeds itself. The compiled-in list was
-seen working on the K20 (`rust_roots`, 2026-12-23); the platform verifier still waits for a phone.
+Not reached this way: a `ServerCertVerifier` the app wrote, and a root it embeds itself. The next entry
+reaches both, and this one stays as the way in for a host whose real chain is not known. The compiled-in
+list was seen working on the K20 (`rust_roots`, 2026-12-23); the platform verifier still waits for a phone.
+
+### Go and Rust verifiers: hand the checker the real chain (2026-12-23)
+
+The entry above says rustls has "no table". It has one: a verifier is a trait object, so rustls calls it
+through a table of functions in RELRO. Go is alike: a handshake message is read through an interface, whose
+method table is data too. Both are pointers, so tier `max` holds and no code byte changes.
+
+- **The check is never forced to succeed.** It is given the real server's certificates and runs as
+  written: roots, host name, dates, and whatever pin the app added. One mechanism covers every form of pin,
+  and a genuinely wrong certificate still fails.
+- **The signature is the one thing the real chain cannot answer**, because the proxy signs the handshake with
+  its own key. rustls asks the verifier for that in two more methods of the same table; those get the proxy's
+  certificate. Go checks it inline against the first certificate of its list, so the proxy's
+  travels at the end of the list, stands first only while that message is handled, and is gone at the
+  server's last message.
+- **Rust is found by shape.** The names are gone in a release build, and the layout of the table differs
+  between rustls releases. A candidate table must look like a verifier's, and each call checks that its
+  arguments are what they should be before touching anything; otherwise the original runs untouched.
+- **Go is found by name.** Every Go program carries a function table for its stack traces, stripped or not,
+  so the owners of the pointers are known exactly. A build that renames them (garble) is not covered.
+- **Go before 1.18 passes arguments on the stack** instead of in registers. Left out: it is older than any
+  app worth the second code path.
+- Go code runs on small stacks that Go grows itself. The hook switches to the thread's own stack before it runs
+  any C++, and holds the thread while the companion fetches (up to 8 s, first connection per host).
+- **The CA mount for `libgojni.so` is automatic only with `real_chain` off.** Before, it was the only way
+  in for Go; now it would be a trace for nothing.
 
 ### mbedTLS and wolfSSL: hook the call that starts a connection (2026-12-22)
 
@@ -1496,6 +1523,21 @@ app may not import it; no struct is read or written.
   `mbedtls_ssl_get_verify_result` reads 0 as well.
 - **wolfSSL gets `SSL_VERIFY_NONE`**, which also switches its host name check off. A build with the
   optional `WOLFSSL_CHAIN_VERIFY_CB` asks that callback regardless; not covered, none seen.
+
+### mbedTLS linked in: the key-type tables (2026-12-23)
+
+Linked into the app's library with hidden functions, `mbedtls_ssl_setup` is a direct call and there is no
+import to rewrite. mbedTLS keeps one table of functions per key type (`mbedtls_pk_info_t`), in RELRO, and
+calls its allocator while it parses the server's certificate, which is right before the check. The hook sits
+there: it finds the client connection the caller is working on, checks that it is one, and sets the verify
+callback of the entry above on it and on its configuration. An app's own callback is replaced, so a pin there passes too.
+
+- **Why not a table closer to the check**: there is none. The cipher and hash tables are used everywhere, and
+  the verify functions are called directly.
+- **mbedTLS 4 hidden is left alone.** Its key tables have no allocator, and no other pointer runs at the
+  right moment. With its functions exported, the import rows cover it.
+- **wolfSSL needs nothing.** Its public functions are marked as exported in the source, so they stay visible
+  when it is linked in, and calls to them go through imports. Tested with 5.9.6.
 
 ### Minified OkHttp is found by its failure message (2026-12-18)
 
@@ -1598,7 +1640,8 @@ Rules that follow:
   it (review of 2026-12-20); their libraries are theirs to hide.
 - What remains: two anonymous executable regions (ours and the host's text). That is the next
   signal an anti-cheat could use; a mapping that looks like an ordinary library would be the step
-  after, and is not taken until an app shows the need.
+  after, and is not taken until an app shows the need. Hiding them from the kernel side was measured on
+  2026-12-23 and not taken either (`docs/backlog.md`, section 0).
 - When an app closes itself only when targeted, bisect in this order: surfaces off, `real_chain` off,
   logging off, self-remap off, then an experiment build that installs nothing. Each step is one
   config change and one launch; `tools/app_survey.sh` and the matrix confirm nothing regressed.
@@ -1624,7 +1667,8 @@ What was built, and why each part is the way it is:
 - **The CA comes from the proxy.** An interception proxy sends its self-signed root after the
   certificate it makes up for any host; a handshake with the redirect address yields it. The user CA
   store is the fallback. The user configures nothing new.
-- **Automatic only for apps that need it**: `libgojni.so` in the APK. The mount is a trace (a `tmpfs` line
+- **Automatic only for apps that need it**: `libgojni.so` in the APK, and since 2026-12-23 only with
+  `real_chain` off, because the real chain answers Go. The mount is a trace (a `tmpfs` line
   in the app's `/proc/self/mountinfo`), so it is not added to apps whose TLS the module already handles.
   `libunity.so` was on the list until the check of `UnityWebRequest` itself was reached (next sections).
 - Testing it needs the proxy CA *absent* from the system folder. The companion lives in the init

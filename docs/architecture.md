@@ -94,6 +94,10 @@ by the text; the companion adds the timestamp.
 | `module/jni/tls/jni_table.cpp` | Finds one native method's entry in a library's JNI registration table. |
 | `module/jni/tls/bundled_chain.cpp` | `real_chain` for an OpenSSL/BoringSSL the app ships, as shared libraries or (OpenSSL) linked in. |
 | `module/jni/tls/conscrypt_chain.cpp` | `real_chain` for a Conscrypt the app bundles. |
+| `module/jni/tls/go_tls.cpp` | `real_chain` for Go's `crypto/tls`: finds its functions by name in Go's own function table. |
+| `module/jni/tls/rust_verifier.cpp` | `real_chain` for rustls, whatever verifier the app gave it. |
+| `module/jni/tls/rust_roots.cpp` | The proxy's CA in the public root list compiled into a Rust library. |
+| `module/jni/tls/mbedtls_static.cpp` | An mbedTLS linked into the app's library with hidden functions. |
 | `module/jni/art/aot_fallback.cpp` | `stat`/`open`/`access` replacements hiding oat artifacts. |
 | `module/jni/art/art_api.cpp` | Cached `JavaVM`, `JNIEnv` for the current thread. |
 | `module/jni/zygisk.hpp` | Zygisk API v4 header. |

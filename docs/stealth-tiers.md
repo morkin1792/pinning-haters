@@ -9,7 +9,7 @@ per-package override.
 
 | Tier | Primitives permitted (numbers from `docs/detection-model.md`) | Status |
 |---|---|---|
-| `max` (default) | 1 DEX patch, 2 companion-side file operations, 3 GOT in system libraries, 4 GOT-class pointer writes in app-private libraries only for bundled TLS (import slots, and the BoringSSL method table of `libflutter.so` or any other statically linked BoringSSL) | implemented |
+| `max` (default) | 1 DEX patch, 2 companion-side file operations, 3 GOT in system libraries, 4 GOT-class pointer writes in app-private libraries only for bundled TLS (import slots, and the function tables in RELRO data that a linked-in BoringSSL, `libflutter.so`'s included, OpenSSL, mbedTLS, Go's `crypto/tls` or rustls calls through) | implemented |
 | `balanced` | `max` + 5 inline `.text` hooks in system and app libraries | no backend yet; no table entry needs one today (Flutter turned out to be reachable without it) |
 | `compat` | `balanced` + 7 ArtMethod entry-point hooks + 6 libc-level hooks + foreign-runtime metadata patching | nothing yet (Phase 2) |
 
@@ -17,7 +17,7 @@ per-package override.
 
 | | `max` | `balanced` | `compat` |
 |---|---|---|---|
-| **Reaches** | everything validated through a `javax.net.ssl` `TrustManager` (platform trust, Network Security Config pin-sets, TrustKit, custom `X509TrustManager`s, Volley, gRPC-over-OkHttp); OkHttp `CertificatePinner`; app-bundled BoringSSL/OpenSSL whose calling library imports the verify symbols; Flutter's internal BoringSSL (method-table swap); WebView/Cronet chain verification (Chromium's Java verifier, DEX patch) and Cronet's own pins; Unity IL2CPP; Xamarin's own TLS | + statically linked BoringSSL whose chain check does not go through the method table (custom-verify users), + OpenSSL linked statically, + any library with no usable GOT edge | + methods ART compiled before our window, + bootclasspath methods, + pins written in Go or Rust, + Dart-side pin packages |
+| **Reaches** | everything validated through a `javax.net.ssl` `TrustManager` (platform trust, Network Security Config pin-sets, TrustKit, custom `X509TrustManager`s, Volley, gRPC-over-OkHttp); OkHttp `CertificatePinner`; app-bundled BoringSSL/OpenSSL whose calling library imports the verify symbols; Flutter's internal BoringSSL (method-table swap); OpenSSL and mbedTLS linked in, Go's `crypto/tls` and Rust's rustls, with the app's own pins; WebView/Cronet chain verification (Chromium's Java verifier, DEX patch) and Cronet's own pins; Unity IL2CPP; Xamarin's own TLS | + statically linked BoringSSL whose chain check does not go through the method table (custom-verify users), + OpenSSL linked statically with its exports hidden, + any library with no usable GOT edge or table | + methods ART compiled before our window, + bootclasspath methods, + Dart-side pin packages |
 | **New detection exposure** | GOT snapshot diff; in-memory DEX vs APK DEX; absent oat artifacts | + text CRC of each inline-hooked library | + the standard Xposed entry-point checks; + libc CRC |
 | **Needs CRC countermeasures** | no | yes | yes |
 

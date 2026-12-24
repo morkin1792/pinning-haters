@@ -3,6 +3,45 @@
 All notable changes to pinning-haters are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow the module's `module.prop`.
 
+## [Unreleased]
+
+### Added
+
+- **Go.** An app whose TLS is Go's `crypto/tls` (gomobile, and any other library built with Go 1.18 or
+  later) accepts the proxy, and a pin written in Go passes: Go is shown the certificates of the real server
+  (`real_chain`), so its own checks run and agree. `go_tls` was a marker until now.
+- **Rust.** The same for rustls 0.20 to 0.23 with any verifier, one the app wrote included. Until now only
+  the list of public roots compiled into the library was reached.
+- **mbedTLS linked into the app's own library**, 2.7 to 3.6. The shared library was already covered. A
+  linked-in wolfSSL needs nothing new: it keeps its functions exported, and the existing rows match them.
+- Test app: `go_pins`, `rust_pins` and `static_mbedtls`; `exec_bytes` also counts the executable regions that
+  have no file behind them.
+
+### Changed
+
+- The proxy's CA is added to the system CA folder of a gomobile app by itself only when `real_chain` is off.
+  Otherwise the app no longer needs it, and its mount list stays clean. `trust_proxy_ca` still forces it.
+- The help texts of the settings page follow.
+
+### Verified
+
+- 0.3.0 on Android 13 with KernelSU and a ReZygisk fork: the whole device matrix, the client-certificate
+  export and the WebUI in the KernelSU manager. This is also the first run of the `http_engine` surface on
+  a phone. Results in `docs/device-matrix.md`.
+- 0.3.0 on Android 16 with KernelSU-Next and Zygisk Next 1.5.0: the whole device matrix.
+- The additions above on that Android 16 phone, with the whole matrix again, the relay, the WebUI in the
+  KernelSU-Next manager and `trust_proxy_ca` on a phone that keeps its CA folder in an APEX.
+
+### Fixed
+
+- Test app: `webview` and `webview_certificate` could end with "no verdict after 25s" because the garbage
+  collector took the WebView during the load, and `webview_certificate` could report the certificate of an
+  earlier run because the page came from the WebView's cache.
+- `tools/device_matrix.py`: `unity_ca_mounted` no longer counts a certificate mount that another module made
+  for the whole phone, and a cell that differs from the expectation is listed with the reason the test app gave.
+- `tools/verify_install.sh`: every command runs as root; what followed a `;` did not.
+- `tools/device_test.sh demo`: finds the buttons on phones that draw their text in capitals.
+
 ## [0.3.0] - 2026-12-23
 
 "Verified on Android 11" below means the Redmi K20 (APatch + Zygisk Next). What has only run on the host
