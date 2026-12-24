@@ -31,6 +31,9 @@ int main(int argc, char** argv) {
 }
 EOF_C
 "${CC:-cc}" -o "$out/run" "$out/run.c" -ldl
+# In the -exported libraries only the hooked functions stay replaceable. Distributions build the .a files
+# for programs, and the linker refuses such code in a library when its data could be replaced as well.
+echo '{ mbedtls_ssl_setup; mbedtls_ssl_set_verify; wolfSSL_new; wolfSSL_set_verify; wolfSSL_get_verify_result; };' >"$out/hooked"
 for prefix in "$@"; do
     # The full path of a library if $prefix has it.
     library() {
@@ -58,7 +61,7 @@ for prefix in "$@"; do
                 if [ "$lib" = mbedtls-hidden ]; then
                     code="-DHIDDEN $code $jni/tls/mbedtls_static.cpp $jni/tls/chain_swap.cpp"
                 else
-                    code="-DEXPORTED -shared -fPIC $code"
+                    code="-DEXPORTED -shared -fPIC -Wl,--dynamic-list=$out/hooked $code"
                     program=("$out/run" "$out/$lib")
                 fi
                 ;;
@@ -74,6 +77,10 @@ for prefix in "$@"; do
                 ;;
         esac
         [ -n "$(library "$needs")" ] || continue
+        if [ "$prefix/$lib" = /usr/wolfssl-exported ]; then
+            echo "$lib: skipped, a distribution's libwolfssl.a cannot go into a library (thread-local data)"
+            continue
+        fi
         # shellcheck disable=SC2086
         "${CXX:-c++}" -std=c++20 -Wall -Wextra -g -Wl,-z,now -I"$jni" -I"$prefix/include" -L"$prefix/lib" \
             -Wl,-rpath,"$prefix/lib" -o "$out/$lib" "$here/$header.cpp" $code \

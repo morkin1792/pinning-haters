@@ -38,7 +38,6 @@ jobs:
           name: pinning-haters ${{ github.ref_name }}
           files: build/pinning-haters-*.zip
           body_path: build/notes.md
-          prerelease: ${{ startsWith(github.ref_name, 'v0.') }}
           generate_release_notes: true
       - name: point update.json at the release
         run: |

@@ -93,7 +93,9 @@ What runs, in order:
    (gitignored). Run by hand on mbedTLS 2.28.8, 2.28.10, 3.6.0, 3.6.5 and 4.3.0 and on wolfSSL 4.8.1,
    5.6.6, 5.9.1 and 5.9.6. Where the prefix has static libraries too, the same clients run with the library
    linked into them, once with its functions exported and, for mbedTLS, once with them hidden
-   (`tls/mbedtls_static.cpp`; by hand on 2.7.19, 2.16.12, 2.28.10, 3.0.0, 3.6.0 and 3.6.4). For OpenSSL (`libssl-dev`), the same script checks `real_chain` in the case of a
+   (`tls/mbedtls_static.cpp`; by hand on 2.7.19, 2.16.12, 2.28.10, 3.0.0, 3.6.0 and 3.6.4). The system's
+   static wolfSSL is built for programs and cannot go into a library, so CI skips that one case. For
+   OpenSSL (`libssl-dev`), the same script checks `real_chain` in the case of a
    linked-in OpenSSL: after each handshake, new or resumed, the certificate getters must return the chain a
    stand-in for the companion returns. Run by hand on 1.1.1w, 3.0.16, 3.4.1, 4.0.4 and 4.1.0. The same
    OpenSSL builds check the WebView part (`tls/webview_cert.cpp`): the real certificate comes back on the

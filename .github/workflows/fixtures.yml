@@ -78,5 +78,5 @@ jobs:
             gh release upload "$TAG" *.apk SHA256SUMS --clobber
           else
             gh release create "$TAG" *.apk SHA256SUMS \
-              --title "Test fixtures ${TAG#fixtures-}" --notes "$notes" --latest=false
+              --title "Test fixtures ${TAG#fixtures-}" --notes "$notes" --prerelease
           fi

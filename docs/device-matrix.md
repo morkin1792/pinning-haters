@@ -58,8 +58,8 @@ The Unity app needs the Unity Editor and is not built by CI: CI carries `unityap
 newest earlier fixtures release. When the Unity fixture changed (and for the first release), push
 the tag, upload the new `unityapp.apk` to the release CI created (Releases, edit, attach), then
 re-run the job (Actions, the run, "Re-run all jobs"): an `unityapp.apk` already on the tag's release
-wins, and `SHA256SUMS` is rewritten. Fixtures releases are never marked as the latest
-release, so the module's own releases stay the default download. The APK files are never committed.
+wins, and `SHA256SUMS` is rewritten. Fixtures releases are marked as pre-releases, so GitHub shows
+the module's newest release as the latest one. The APK files are never committed.
 
 ## What the checks stand for
 

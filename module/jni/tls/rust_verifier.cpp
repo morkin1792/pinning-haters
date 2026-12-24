@@ -20,6 +20,9 @@
 
 namespace ph::rust_verifier {
 
+// Outside the unnamed namespace: in there GCC 15 gives it a private C++ name and the link fails.
+extern "C" const char ph_rust_stubs[];
+
 namespace {
 
 using chain_swap::safe_read;
@@ -33,7 +36,6 @@ struct Hook {
 Hook g_hooks[MAX_STUBS];
 size_t g_hook_count = 0;
 
-extern "C" const char ph_rust_stubs[];
 uintptr_t stub(size_t i) { return reinterpret_cast<uintptr_t>(ph_rust_stubs) + 16 * i; }
 
 // What the code pointer in a slot was before an earlier pass changed it.

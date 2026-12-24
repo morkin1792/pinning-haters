@@ -89,7 +89,7 @@ normal: the app does not ship that library. Every line is explained in
 
 ## Status
 
-**v0.3.0, pre-release (2026-12-23).** Verified on Android 11 (APatch + Zygisk Next), Android 13
+**v0.3.0 (2026-12-23).** Verified on Android 11 (APatch + Zygisk Next), Android 13
 (KernelSU + a ReZygisk fork) and Android 16 (KernelSU-Next + Zygisk Next), with the same results. Go, pins
 written in Rust and a linked-in mbedTLS came after 0.3.0 and are listed in the
 [changelog](CHANGELOG.md). Android 12, 14 and 15 and Magisk as a host are untested. The full record is in
