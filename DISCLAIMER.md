@@ -35,6 +35,6 @@ installing or using it.
 
 ## Pre-release software
 
-As of v0.3.0 the module has been verified on one physical device (Android 11), and an earlier version on a
-second one (Android 16), not on the full release matrix. See the Status section of the README and `docs/testing.md` before
-relying on it.
+Version 0.3.0 has been verified on three physical phones (Android 11, 13 and 16). Android 12, 14 and 15,
+and Magisk as the root manager, have not been tested. See `docs/device-matrix.md` for the results and the
+pending checks before relying on it.

@@ -7,7 +7,7 @@ SKIPUNZIP=0
 
 CFG_DIR=/data/adb/pinning_haters
 ui_print "- Zygisk module, opt-in per package. Zygisk must be enabled:"
-ui_print "  Magisk: Settings > Zygisk. KernelSU/APatch: install ZygiskNext or NeoZygisk."
+ui_print "  Magisk: Settings > Zygisk. KernelSU/APatch: install a Zygisk module, such as Zygisk Next."
 
 mkdir -p "$CFG_DIR/log"
 if [ ! -f "$CFG_DIR/config.json" ]; then

@@ -53,7 +53,11 @@ alone.
 | APatch + Zygisk | hidden (self-remap) | preferred |
 | Magisk 26+ (built-in Zygisk) | memfd mapping, hidden (self-remap) | degraded, documented |
 
-Measured per host in [android-versions.md](android-versions.md); Magisk is not yet measured.
+This table is not a list of requirements. The module uses version 4 of the Zygisk API and nothing
+specific to one implementation, so any Zygisk that offers that version should load it. Tested so far:
+Zygisk Next and BreZygisk ([device-matrix.md](device-matrix.md#results),
+[android-versions.md](android-versions.md)). Not yet tested: ReZygisk itself, NeoZygisk and the Zygisk
+built into Magisk (26 and later).
 
 ## Nothing happens until you add a package
 
