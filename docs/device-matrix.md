@@ -118,12 +118,14 @@ named app) settles.
 
 ## Results
 
+The runs named v0.4.0 used a build with the same code, made before the version number was raised.
+
 ### Xiaomi Mi 9T, Android 16 (API 36), KernelSU-Next + Zygisk Next 1.5.0, 2026-12-26
 
 A custom ROM. Direct internet from the phone: yes. Proxy: Burp, reached through the relay. Real chains fetched
 directly. Test app with OpenSSL 3.5.10 and mbedTLS 3.6.4.
 
-Three runs. v0.3.0: all 28 checks it knows are as expected. The build after it, which adds Go, Rust pins and a
+Three runs. v0.3.0: all 28 checks it knows are as expected. The code of v0.4.0, which adds Go, Rust pins and a
 linked-in mbedTLS, and on 2026-12-26 the same with the `real_chain` retry fixes: every cell is the same as in
 the Redmi K20 table below, except the check that phone skips:
 
@@ -149,11 +151,11 @@ Seen separately on this phone:
 - **Client certificate export**, the relay, and the removal of the redirect rules when an app is untargeted.
 - **WebUI in the KernelSU-Next manager**: the app list with icons, the settings of one app, the help texts,
   saving.
-- **A freeze that is not the module's**: the first try on 2026-12-26 stopped because the system froze. The
-  kernel's list of blocked tasks shows two parts of KernelSU-Next waiting for each other (`track_throne` and
-  `ksu_throne_work_fn`) when Android rewrote its package list, and no frame of the module. Only a forced restart
-  helps. The run after it was clean.
-- **Update in place** from 0.1.0 to 0.3.0 to the later build, with the old `config.json` accepted as it was.
+- **A freeze that is not the module's**: the first try on 2026-12-26 stopped because the system froze. It is a
+  known deadlock in the KernelSU-Next 3.2.0 for older kernels that this ROM ships: when Android rewrites its
+  package list, `track_throne` waits for a worker that waits for the folder Android has locked. Fixed in
+  KernelSU-Next by commit `53791c92` (2026-07-20). Only a forced restart helps. The run after it was clean.
+- **Update in place** from 0.1.0 to 0.3.0 to the code of 0.4.0, with the old `config.json` accepted as it was.
 
 ### Xiaomi M2012K11AG (POCO F3), Android 13 (API 33), KernelSU + BreZygisk 1.0.0, v0.3.0, 2026-12-23
 
@@ -185,7 +187,7 @@ Seen separately on this phone:
 - **Executable code**: 356 executable mappings of the test app identical to disk. The app's memory map has
   no line that names the module, the Zygisk host or `/data/adb`.
 
-### Redmi K20, Android 11 (API 30), APatch + Zygisk Next, the build after v0.3.0, 2026-12-26
+### Redmi K20, Android 11 (API 30), APatch + Zygisk Next, v0.4.0, 2026-12-26
 
 Direct internet from the phone: yes, with a VPN app on for the apps. Proxy: Burp, reached through the relay.
 Real chains fetched directly. Test app with OpenSSL 3.5.10 and mbedTLS 3.6.4. v0.3.0 gave the same table on

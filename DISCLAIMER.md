@@ -35,6 +35,6 @@ installing or using it.
 
 ## Pre-release software
 
-Version 0.3.0 has been verified on three physical phones (Android 11, 13 and 16). Android 12, 14 and 15,
-and Magisk as the root manager, have not been tested. See `docs/device-matrix.md` for the results and the
+Version 0.4.0 has been verified on two physical phones (Android 11 and 16), and version 0.3.0 also on a third
+(Android 13). Android 12, 14 and 15, and Magisk as the root manager, have not been tested. See `docs/device-matrix.md` for the results and the
 pending checks before relying on it.

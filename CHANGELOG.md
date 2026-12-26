@@ -5,6 +5,11 @@ All notable changes to pinning-haters are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-26
+
+"The additions" and "the fixes" under "Verified" ran on phones as a build with the same code as this release that
+still called itself 0.3.0.
+
 ### Added
 
 - **Go.** An app whose TLS is Go's `crypto/tls` (gomobile, and any other library built with Go 1.18 or

@@ -241,7 +241,7 @@ test app talks to `untrusted-root.badssl.com` directly, whose root is in no stor
 **First Android 16 device, 2026-11-02: Mi 9T, custom ROM on API 36, KernelSU + SUSFS, Zygisk Next
 1.5.0** (with Vector, Play Integrity Fix, Zygisk Assistant and a TEE simulator also installed).
 Fresh install from the release zip through `ksud module install`. Version 0.3.0 passed the whole device
-matrix on the same phone on 2026-12-23 (`docs/device-matrix.md`).
+matrix on the same phone on 2026-12-23, and version 0.4.0 on 2026-12-26 (`docs/device-matrix.md`).
 
 - Test app, targeted, no proxy, straight to `untrusted-root.badssl.com`: `custom_trustmanager`,
   `nsc_pins`, `okhttp_pinner`, `untrusted_chain`, `static_openssl` (3.4.1, both

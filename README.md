@@ -14,8 +14,7 @@ See what an Android app sends over HTTPS, even when it pins its certificates.
 - 🤫 **Quiet by default.** A check that compares a library's code in memory with the file on disk finds
   nothing changed. [How that works](docs/detection-model.md).
 - 📚 **Covers what apps really use.** Java and Kotlin, OkHttp, TrustKit, WebView, Cronet, Flutter, Unity,
-  Go, Rust, and OpenSSL, BoringSSL, mbedTLS or wolfSSL inside the app. (Go, Rust and a linked-in mbedTLS
-  are newer than v0.3.0.)
+  Go, Rust, and OpenSSL, BoringSSL, mbedTLS or wolfSSL inside the app.
 - 📡 **Brings the traffic to your proxy**, even from apps that ignore the system proxy. No VPN and no
   CA certificate to install.
 - 🎭 **Handles pinning the app wrote itself.** The app is shown the real server's certificates, so its own
