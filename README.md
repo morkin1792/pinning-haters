@@ -1,5 +1,8 @@
 # 🔓 pinning-haters
 
+[![Latest version](https://img.shields.io/github/v/release/morkin1792/pinning-haters?label=version)](../../releases/latest) [![Build](https://github.com/morkin1792/pinning-haters/actions/workflows/build.yml/badge.svg)](../../actions/workflows/build.yml)
+
+
 See what an Android app sends over HTTPS, even when it pins its certificates.
 **Install the module, pick the app, point it at your proxy.**
 
@@ -33,7 +36,7 @@ flowchart LR
 1. **Install.** Flash the zip from the [Releases page](https://github.com/morkin1792/pinning-haters/releases)
    in your root manager and reboot once.
 2. **Pick an app.** Open the module's page in KernelSU or APatch, add the app and press Save.
-3. **Open the app.** Force-stop it first if it was running. No reboot, now or later.
+3. **Open the app.** Force-stop it first if it was running.
 
 | 👆 Pick the app | 📡 Give it your proxy | ✅ See what was reached |
 |:---:|:---:|:---:|
