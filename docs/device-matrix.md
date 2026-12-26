@@ -112,26 +112,26 @@ named app) settles.
 | `http_engine` on Android 14, 15 and 17 | Verified on Android 16, and on 13, whose updated system module brings Cronet 114. The pin entry is found in the libraries of the Android 14, 15, 16 and 17 images, and the JNI part passes on a desktop Java VM against stand-ins for both class layouts. Check: `http_engine_pins`, on 17 above all, where the system loads the library before the module runs. |
 | Encrypted client hello (Android 17) | The import exists on the Android 17 image and not on 16 and earlier. Never run on a phone. |
 | Rust through `rustls-platform-verifier` | Its Java check patches correctly in its three published versions. No app using it was run on a phone. A root list compiled into the library (`rust_roots`) and a verifier the app wrote (`rust_pins`) are verified. |
-| `go_tls`, `rust_tls` and a linked-in mbedTLS on Android other than 16 | They change data in the app's own library and use nothing of the phone's, so no difference is expected. Added after the runs on 11 and 13. |
+| `go_tls`, `rust_tls` and a linked-in mbedTLS on Android 12 to 15 and 17 | Verified on 11 and 16. They change data in the app's own library and use nothing of the phone's, so no difference is expected. |
 | rustls 0.24, and rustls with the aws-lc provider | 0.20 to 0.23 were run with the ring provider. 0.24 is not released; a table that does not fit is left alone. |
 | TLS written in Java or Kotlin, libcurl's pin | BouncyCastle and Ktor patch correctly in the fixture and in the published libraries, minified Ktor included. No app or test app using them was run on a phone. |
 
 ## Results
 
-### Xiaomi Mi 9T, Android 16 (API 36), KernelSU-Next + Zygisk Next 1.5.0, 2026-12-23
+### Xiaomi Mi 9T, Android 16 (API 36), KernelSU-Next + Zygisk Next 1.5.0, 2026-12-26
 
 A custom ROM. Direct internet from the phone: yes. Proxy: Burp, reached through the relay. Real chains fetched
 directly. Test app with OpenSSL 3.5.10 and mbedTLS 3.6.4.
 
-Two runs. v0.3.0: all 28 checks it knows are as expected. The build after it, which adds Go, Rust pins and a
-linked-in mbedTLS: every cell is the same as in the Redmi K20 table below, except these:
+Three runs. v0.3.0: all 28 checks it knows are as expected. The build after it, which adds Go, Rust pins and a
+linked-in mbedTLS, and on 2026-12-26 the same with the `real_chain` retry fixes: every cell is the same as in
+the Redmi K20 table below, except the check that phone skips:
 
 | check | untargeted | targeted | proxy | proxy+real_chain |
 |---|---|---|---|---|
-| `static_mbedtls` | FAIL | PASS | PASS | PASS |
-| `rust_pins` | PASS | PASS | FAIL | PASS |
-| `go_pins` | PASS | PASS | FAIL | PASS |
 | `http_engine_pins` | FAIL | PASS | PASS | PASS |
+
+In the last run the phone's Wi-Fi blocked TLS, so direct connections and the certificate fetches went over USB.
 
 During the second run the public test server with the untrusted root closed every connection, from a PC as
 well, so `untrusted_chain`, `static_openssl`, `static_mbedtls` and `webview` failed in the `targeted` column.
@@ -149,6 +149,10 @@ Seen separately on this phone:
 - **Client certificate export**, the relay, and the removal of the redirect rules when an app is untargeted.
 - **WebUI in the KernelSU-Next manager**: the app list with icons, the settings of one app, the help texts,
   saving.
+- **A freeze that is not the module's**: the first try on 2026-12-26 stopped because the system froze. The
+  kernel's list of blocked tasks shows two parts of KernelSU-Next waiting for each other (`track_throne` and
+  `ksu_throne_work_fn`) when Android rewrote its package list, and no frame of the module. Only a forced restart
+  helps. The run after it was clean.
 - **Update in place** from 0.1.0 to 0.3.0 to the later build, with the old `config.json` accepted as it was.
 
 ### Xiaomi M2012K11AG (POCO F3), Android 13 (API 33), KernelSU + BreZygisk 1.0.0, v0.3.0, 2026-12-23
@@ -156,7 +160,8 @@ Seen separately on this phone:
 BreZygisk is a fork of ReZygisk. Direct internet from the phone: yes. Proxy: Burp, reached through the
 relay. Real chains fetched directly. Test app with OpenSSL 3.5.10.
 
-Every cell is the same as in the Redmi K20 table below, except the check that phone skips:
+Every cell is the same as in the Redmi K20 table below, except the check that phone skips. `static_mbedtls`,
+`rust_pins` and `go_pins` came later and were not run here.
 
 | check | untargeted | targeted | proxy | proxy+real_chain |
 |---|---|---|---|---|
@@ -180,10 +185,11 @@ Seen separately on this phone:
 - **Executable code**: 356 executable mappings of the test app identical to disk. The app's memory map has
   no line that names the module, the Zygisk host or `/data/adb`.
 
-### Redmi K20, Android 11 (API 30), APatch + Zygisk Next, v0.3.0, 2026-12-23
+### Redmi K20, Android 11 (API 30), APatch + Zygisk Next, the build after v0.3.0, 2026-12-26
 
-Direct internet from the phone: yes. Proxy: Burp, reached through the relay. Real chains fetched directly.
-Test app with OpenSSL 3.5.10.
+Direct internet from the phone: yes, with a VPN app on for the apps. Proxy: Burp, reached through the relay.
+Real chains fetched directly. Test app with OpenSSL 3.5.10 and mbedTLS 3.6.4. v0.3.0 gave the same table on
+2026-12-23, without the three checks it does not know (`static_mbedtls`, `rust_pins`, `go_pins`).
 
 | check | untargeted | targeted | proxy | proxy+real_chain |
 |---|---|---|---|---|
@@ -196,9 +202,12 @@ Test app with OpenSSL 3.5.10.
 | `static_openssl` | FAIL | PASS | PASS | PASS |
 | `static_openssl_pins` | FAIL | PASS | FAIL | PASS |
 | `dynamic_openssl` | FAIL | PASS | FAIL | PASS |
+| `static_mbedtls` | FAIL | PASS | PASS | PASS |
 | `bundled_conscrypt` | FAIL | PASS | PASS | PASS |
 | `bundled_conscrypt_pins` | FAIL | PASS | FAIL | PASS |
 | `rust_roots` | PASS | PASS | FAIL | PASS |
+| `rust_pins` | PASS | PASS | FAIL | PASS |
+| `go_pins` | PASS | PASS | FAIL | PASS |
 | `cronet_pins` | FAIL | PASS | PASS | PASS |
 | `http_engine_pins` | SKIP | SKIP | SKIP | SKIP |
 | `client_cert` | PASS | PASS | PASS | PASS |

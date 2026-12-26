@@ -33,6 +33,8 @@ All notable changes to pinning-haters are recorded here. The format follows
 - 0.3.0 on Android 16 with KernelSU-Next and Zygisk Next 1.5.0: the whole device matrix.
 - The additions above on that Android 16 phone, with the whole matrix again, the relay, the WebUI in the
   KernelSU-Next manager and `trust_proxy_ca` on a phone that keeps its CA folder in an APEX.
+- The additions and the fixes below on Android 11 with APatch and Android 16 with KernelSU-Next: the whole
+  device matrix.
 
 ### Fixed
 
